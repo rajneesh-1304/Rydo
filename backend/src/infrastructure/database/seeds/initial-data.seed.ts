@@ -20,6 +20,12 @@ export class DataSeedService implements OnApplicationBootstrap {
         return;
       }
       await this.seedInitialRealData();
+      await this.dataSource
+        .getRepository(Driver)
+        .createQueryBuilder()
+        .update(Driver)
+        .set({ is_online: false })
+        .execute();
     } catch (err) {
       this.logger.warn(`Data seeding skipped or encountered issue: ${err.message}`);
     }
@@ -212,7 +218,7 @@ export class DataSeedService implements OnApplicationBootstrap {
           total_rides: item.total_rides,
           current_latitude: item.current_latitude,
           current_longitude: item.current_longitude,
-          is_online: true,
+          is_online: false,
         });
         await driverRepo.save(driver);
 

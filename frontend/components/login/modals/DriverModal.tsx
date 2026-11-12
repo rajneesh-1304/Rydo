@@ -7,7 +7,7 @@ import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import ErrorOutlinedIcon from "@mui/icons-material/ErrorOutlined";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import Image from "next/image";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   driverPersonalSchema,
@@ -16,7 +16,15 @@ import {
   DriverVehicleFormData,
 } from "../body/body.schema";
 import { uploadImage } from "@/services/uploadService";
+import { getErrorMessage } from "@/lib/errors";
 import styles from "./modals.module.scss";
+
+const VEHICLE_PRESETS = [
+  { key: "Dzire", label: "🚗 Sedan", model: "Maruti Swift Dzire", color: "White" },
+  { key: "i10", label: "🚙 Mini", model: "Hyundai Grand i10", color: "Silver" },
+  { key: "Auto", label: "🛺 Auto", model: "Bajaj RE Auto", color: "Yellow-Green" },
+  { key: "Activa", label: "🛵 Bike", model: "Honda Activa 6G", color: "Matte Black" },
+];
 
 type DriverModalProps = {
   isOpen: boolean;
@@ -46,7 +54,6 @@ export const DriverModal: React.FC<DriverModalProps> = ({
 }) => {
   const [avatarLoaded, setAvatarLoaded] = useState(false);
   const [currentAvatar, setCurrentAvatar] = useState(googleMockUser.avatar || "/amit-driver.jpg");
-  const [currentCarImage, setCurrentCarImage] = useState("/car.png");
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isUploadingCarImage, setIsUploadingCarImage] = useState(false);
   const [avatarUploadStatus, setAvatarUploadStatus] = useState<string | null>(null);
@@ -80,6 +87,11 @@ export const DriverModal: React.FC<DriverModalProps> = ({
     },
   });
 
+  const watchedModel = useWatch({
+    control: vehicleForm.control,
+    name: "model",
+  });
+
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -96,8 +108,8 @@ export const DriverModal: React.FC<DriverModalProps> = ({
             : "Photo loaded successfully"
         );
       }
-    } catch (err: any) {
-      setAvatarUploadStatus("Upload failed: " + (err.message || "error"));
+    } catch (err: unknown) {
+      setAvatarUploadStatus("Upload failed: " + getErrorMessage(err, "error"));
     } finally {
       setIsUploadingAvatar(false);
     }
@@ -111,7 +123,6 @@ export const DriverModal: React.FC<DriverModalProps> = ({
       setCarUploadStatus("Uploading to Cloudinary...");
       const res = await uploadImage(file);
       if (res.url) {
-        setCurrentCarImage(res.url);
         vehicleForm.setValue("car_image", res.url);
         setCarUploadStatus(
           res.provider === "cloudinary"
@@ -119,8 +130,8 @@ export const DriverModal: React.FC<DriverModalProps> = ({
             : "Vehicle image loaded"
         );
       }
-    } catch (err: any) {
-      setCarUploadStatus("Upload failed: " + (err.message || "error"));
+    } catch (err: unknown) {
+      setCarUploadStatus("Upload failed: " + getErrorMessage(err, "error"));
     } finally {
       setIsUploadingCarImage(false);
     }
@@ -520,46 +531,19 @@ export const DriverModal: React.FC<DriverModalProps> = ({
                   Vehicle Category & Model Preset
                 </Typography>
                 <Box className={styles.carImagePreviewRow}>
-                  <Button
-                    type="button"
-                    className={`${styles.carOptionBtn} ${vehicleForm.watch("model")?.includes("Dzire") ? styles.carOptionBtnActive : ""}`}
-                    onClick={() => {
-                      vehicleForm.setValue("model", "Maruti Swift Dzire");
-                      vehicleForm.setValue("color", "White");
-                    }}
-                  >
-                    🚗 Sedan
-                  </Button>
-                  <Button
-                    type="button"
-                    className={`${styles.carOptionBtn} ${vehicleForm.watch("model")?.includes("i10") ? styles.carOptionBtnActive : ""}`}
-                    onClick={() => {
-                      vehicleForm.setValue("model", "Hyundai Grand i10");
-                      vehicleForm.setValue("color", "Silver");
-                    }}
-                  >
-                    🚙 Mini
-                  </Button>
-                  <Button
-                    type="button"
-                    className={`${styles.carOptionBtn} ${vehicleForm.watch("model")?.includes("Auto") ? styles.carOptionBtnActive : ""}`}
-                    onClick={() => {
-                      vehicleForm.setValue("model", "Bajaj RE Auto");
-                      vehicleForm.setValue("color", "Yellow-Green");
-                    }}
-                  >
-                    🛺 Auto
-                  </Button>
-                  <Button
-                    type="button"
-                    className={`${styles.carOptionBtn} ${vehicleForm.watch("model")?.includes("Activa") ? styles.carOptionBtnActive : ""}`}
-                    onClick={() => {
-                      vehicleForm.setValue("model", "Honda Activa 6G");
-                      vehicleForm.setValue("color", "Matte Black");
-                    }}
-                  >
-                    🛵 Bike
-                  </Button>
+                  {VEHICLE_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.key}
+                      type="button"
+                      className={`${styles.carOptionBtn} ${watchedModel?.includes(preset.key) ? styles.carOptionBtnActive : ""}`}
+                      onClick={() => {
+                        vehicleForm.setValue("model", preset.model);
+                        vehicleForm.setValue("color", preset.color);
+                      }}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
                 </Box>
               </Box>
 

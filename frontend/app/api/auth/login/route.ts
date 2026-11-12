@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { setAuthCookies, signAccessToken, signRefreshToken } from "@/lib/jwt";
+import { getErrorMessage } from "@/lib/errors";
 
 const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5001";
+  process.env.BACKEND_URL ||
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  "http://localhost:8080";
 
 export async function POST(req: NextRequest) {
   try {
@@ -29,37 +32,28 @@ export async function POST(req: NextRequest) {
 
     const requestBody = isDriver
       ? {
-          email: email || "amit.kumar@taxii.in",
-          first_name: first_name || "Amit",
-          last_name: last_name || "Kumar",
-          phone: phone || "+91 98123 45678",
-          gender: gender || "Male",
-          dob: dob || "1992-06-15",
-          image: image || "/amit-driver.jpg",
-          role: "DRIVER",
-          firebase_uid: firebase_uid || `fb-${Date.now()}`,
-          vehicle: vehicle || {
-            model: "Maruti Suzuki Swift",
-            plate_number: "PB 01 AB 1234",
-            color: "White",
-            license_number: "DL-0420190012345",
-            license_expiration_date: "2029-12-31",
-            insurance_number: "INS-9921827",
-            insurance_expiration_date: "2027-05-15",
-            cab_type: "Sedan",
-          },
-        }
+        email: email || "amit.kumar@taxii.in",
+        first_name: first_name || "Amit",
+        last_name: last_name || "Kumar",
+        ...(phone ? { phone } : {}),
+        ...(gender ? { gender } : {}),
+        ...(dob ? { dob } : {}),
+        image: image || "/amit-driver.jpg",
+        role: "DRIVER",
+        firebase_uid: firebase_uid || `fb-${Date.now()}`,
+        ...(vehicle ? { vehicle } : {}),
+      }
       : {
-          email: email || "rajneesh@taxii.in",
-          first_name: first_name || "Rajneesh",
-          last_name: last_name || "Kumar",
-          phone: phone || "+91 98765 12340",
-          gender: gender || "Male",
-          dob: dob || "1998-04-12",
-          image: image || "/amit-driver.jpg",
-          role: "USER",
-          firebase_uid: firebase_uid || `fb-${Date.now()}`,
-        };
+        email: email || "rajneesh@taxii.in",
+        first_name: first_name || "Rajneesh",
+        last_name: last_name || "Kumar",
+        ...(phone ? { phone } : {}),
+        ...(gender ? { gender } : {}),
+        ...(dob ? { dob } : {}),
+        image: image || "/amit-driver.jpg",
+        role: "USER",
+        firebase_uid: firebase_uid || `fb-${Date.now()}`,
+      };
 
     const res = await fetch(endpoint, {
       method: "POST",
@@ -82,16 +76,20 @@ export async function POST(req: NextRequest) {
     }
 
     const backendData = json?.data;
+    const profileSource = backendData?.user || backendData;
 
     const uuid =
       backendData?.uuid || (isDriver ? "d-amit-124" : "u-rajneesh-38");
+    const resolvedEmail = profileSource?.email || requestBody.email;
     const name =
-      `${first_name || ""} ${last_name || ""}`.trim() ||
-      (isDriver ? "Amit Kumar" : "Rajneesh Kumar");
+      profileSource?.first_name || profileSource?.last_name
+        ? `${profileSource.first_name || ""} ${profileSource.last_name || ""}`.trim()
+        : `${first_name || ""} ${last_name || ""}`.trim() ||
+        (isDriver ? "Amit Kumar" : "Rajneesh Kumar");
 
     const tokenPayload = {
       uuid,
-      email: requestBody.email,
+      email: resolvedEmail,
       role: (isDriver ? "driver" : "rider") as "driver" | "rider",
       name,
     };
@@ -106,19 +104,35 @@ export async function POST(req: NextRequest) {
         uuid,
         name,
         email: tokenPayload.email,
-        phone: phone || backendData?.phone,
-        avatar: image || backendData?.image || "/amit-driver.jpg",
+        phone: phone || profileSource?.phone || "",
+        avatar: image || profileSource?.image || "/amit-driver.jpg",
         role: tokenPayload.role,
+        rating: backendData?.rating ? Number(backendData.rating) : undefined,
+        totalRides: backendData?.total_rides ?? undefined,
+        vehicle: backendData?.vehicle,
         backendData,
       },
     });
 
     setAuthCookies(response, accessToken, refreshToken);
     return response;
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = getErrorMessage(err, "Login failed");
+    const causeCode =
+      err && typeof err === "object" && "cause" in err
+        ? (err as { cause?: { code?: string } }).cause?.code
+        : undefined;
+    const isConnectionError =
+      causeCode === "ECONNREFUSED" ||
+      message.toLowerCase().includes("fetch failed");
     return NextResponse.json(
-      { success: false, message: err?.message || "Login failed" },
-      { status: 500 }
+      {
+        success: false,
+        message: isConnectionError
+          ? `Unable to reach backend server (${BACKEND_URL})`
+          : message,
+      },
+      { status: isConnectionError ? 503 : 500 }
     );
   }
 }

@@ -1,23 +1,25 @@
-import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import { getApp, getApps, initializeApp, FirebaseApp } from "firebase/app";
+import { getAuth, GoogleAuthProvider, Auth } from "firebase/auth";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyCem3f80YTSdjmwfYr81gOQ-yI_DXmpLZU",
-  authDomain: "rydo-eaefd.firebaseapp.com",
-  projectId: "rydo-eaefd",
-  storageBucket: "rydo-eaefd.firebasestorage.app",
-  messagingSenderId: "658486032066",
-  appId: "1:658486032066:web:667e11d178e88a66a16d5b",
-  measurementId: "G-GCJ9PZT94T"
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID,
 };
 
-export const getFirebaseConfig = () => {
-    const firebaseApp = initializeApp(firebaseConfig);
-    const auth = getAuth(firebaseApp);
-    
-    const provider = new GoogleAuthProvider();
-    
-    return { auth, provider };
+let cachedAuth: Auth | null = null;
+
+export function getFirebaseAuth(): Auth {
+  if (cachedAuth) return cachedAuth;
+  const app: FirebaseApp =
+    getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  cachedAuth = getAuth(app);
+  return cachedAuth;
 }
 
-export const { auth, provider } = getFirebaseConfig();
+export const provider = new GoogleAuthProvider();
+provider.setCustomParameters({ prompt: "select_account" });

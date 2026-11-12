@@ -15,18 +15,27 @@ import { useRouter } from "next/navigation";
 import { useTaxii } from "@/context/TaxiiContext";
 import { useAppDispatch } from "@/store/hooks";
 import { logoutUserThunk } from "@/store/slices/userSlice";
+import { toggleDriverOnlineThunk } from "@/store/slices/driverSlice";
 import styles from "./TopNav.module.scss";
 
 export const TopNav: React.FC = () => {
   const router = useRouter();
   const dispatch = useAppDispatch();
-  const { appMode, setAppMode, userProfile } = useTaxii();
+  const { appMode, userProfile, driverProfile } = useTaxii();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
 
   const isCaptain = appMode === "driver";
 
   const handleLogout = async () => {
     setAnchorEl(null);
+    if (isCaptain && driverProfile.uuid) {
+      await dispatch(
+        toggleDriverOnlineThunk({
+          driverId: driverProfile.uuid,
+          isOnline: false,
+        })
+      );
+    }
     await dispatch(logoutUserThunk());
     router.push("/login");
   };
@@ -43,22 +52,6 @@ export const TopNav: React.FC = () => {
       </Box>
 
       <Box className={styles.headerBtns}>
-        <Button
-          className={styles.roleSwitchBtn}
-          onClick={() => {
-            const nextMode = isCaptain ? "rider" : "driver";
-            setAppMode(nextMode);
-          }}
-          sx={{
-            backgroundColor: isCaptain ? "#eff6ff" : "#f0fdf4",
-            color: isCaptain ? "#1d4ed8" : "#15803d",
-            borderColor: isCaptain ? "#bfdbfe" : "#bbf7d0",
-            fontWeight: 600,
-          }}
-        >
-          {isCaptain ? "⇄ Mode: Rider" : "⇄ Mode: Captain"}
-        </Button>
-
         <Button
           className={styles.roleSwitchBtn}
           onClick={() => router.push("/profile")}
@@ -95,16 +88,6 @@ export const TopNav: React.FC = () => {
           },
         }}
       >
-        <MenuItem
-          onClick={() => {
-            setAnchorEl(null);
-            setAppMode(isCaptain ? "rider" : "driver");
-          }}
-          sx={{ fontSize: "13px", fontWeight: 600, py: 1, color: isCaptain ? "#1d4ed8" : "#15803d" }}
-        >
-          {isCaptain ? "⇄ Switch to Rider Mode" : "⇄ Switch to Captain Mode"}
-        </MenuItem>
-
         <MenuItem
           onClick={() => {
             setAnchorEl(null);

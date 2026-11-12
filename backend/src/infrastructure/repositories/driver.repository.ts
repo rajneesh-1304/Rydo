@@ -142,15 +142,7 @@ export class DriverRepository extends Repository<Driver> {
         return this.findDriver(nearby[0].driverId);
       }
 
-      const drivers = await this.find({
-        relations: {
-          vehicle: true,
-          user: true,
-        },
-        take: 1,
-      });
-
-      return drivers.length > 0 ? drivers[0] : null;
+      return null;
     } catch {
       return null;
     }

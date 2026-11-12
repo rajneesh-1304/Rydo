@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { setAccessCookie, signAccessToken, verifyRefreshToken } from "@/lib/jwt";
+import { getErrorMessage } from "@/lib/errors";
 
 export async function POST(req: NextRequest) {
   try {
@@ -34,9 +35,9 @@ export async function POST(req: NextRequest) {
 
     setAccessCookie(response, newAccessToken);
     return response;
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { success: false, message: err?.message || "Refresh token failed" },
+      { success: false, message: getErrorMessage(err, "Refresh token failed") },
       { status: 500 }
     );
   }

@@ -1,6 +1,37 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { Coordinates } from "@/components/dashboard/map/types";
 import { socketService } from "@/services/socketService";
+import { getErrorMessage } from "@/lib/errors";
+import { calculateDistanceKm as computeGeoDistanceKm } from "@/lib/geo";
+
+interface RawRideRecord {
+  id?: string | number;
+  uuid?: string;
+  fare?: number | string;
+  pickup_address?: string;
+  dropoff_address?: string;
+  created_at?: string;
+  status?: string;
+  otp?: string;
+  rider?: { first_name?: string; last_name?: string };
+  driver?: {
+    rating?: number | string;
+    user?: { first_name?: string; last_name?: string };
+    vehicle?: { cab_type?: string; model?: string; plate_number?: string };
+  };
+}
+
+function normalizeCabType(cabType?: string): BookingItem["cabType"] {
+  switch (cabType) {
+    case "Bike":
+    case "Auto":
+    case "Mini":
+    case "Sedan":
+      return cabType;
+    default:
+      return "Sedan";
+  }
+}
 
 export interface BookingItem {
   id: string;
@@ -64,7 +95,7 @@ export interface RideState {
 }
 
 const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5001";
+  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8080";
 
 const CAB_FARE_RATES: Record<
   "Bike" | "Auto" | "Mini" | "Sedan",
@@ -81,17 +112,7 @@ export function calculateDistanceKm(
   c2: Coordinates | null
 ): number {
   if (!c2) return 4.5;
-  const R = 6371;
-  const dLat = ((c2.lat - c1.lat) * Math.PI) / 180;
-  const dLng = ((c2.lng - c1.lng) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((c1.lat * Math.PI) / 180) *
-      Math.cos((c2.lat * Math.PI) / 180) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.max(1, Math.round(R * c * 10) / 10);
+  return Math.max(1, Math.round(computeGeoDistanceKm(c1, c2) * 10) / 10);
 }
 
 export function calculateCabFare(
@@ -122,40 +143,40 @@ export const fetchRideHistoryThunk = createAsyncThunk(
       const res = await fetch(`${BACKEND_URL}/rides?${queryKey}=${userId}`);
       if (!res.ok) throw new Error("Failed to fetch ride history");
       const json = await res.json();
-      const rides = json?.data || [];
+      const rides = (json?.data || []) as RawRideRecord[];
 
       return rides.map(
-        (r: any): BookingItem => ({
+        (r): BookingItem => ({
           id: r.uuid || `BK-${r.id}`,
-          cabType: (r.driver?.vehicle?.cab_type as any) || "Sedan",
+          cabType: normalizeCabType(r.driver?.vehicle?.cab_type),
           price: Number(r.fare) || 0,
-          pickup: r.pickup_address,
-          dropoff: r.dropoff_address,
+          pickup: r.pickup_address || "",
+          dropoff: r.dropoff_address || "",
           date: r.created_at
             ? new Date(r.created_at).toLocaleDateString("en-IN", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })
             : "",
           time: r.created_at
             ? new Date(r.created_at).toLocaleTimeString("en-IN", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
+              hour: "2-digit",
+              minute: "2-digit",
+            })
             : "",
           paymentMethod: "UPI",
           status:
             r.status === "COMPLETED"
               ? "Completed"
               : r.status === "CANCELLED"
-              ? "Cancelled"
-              : "In Progress",
+                ? "Cancelled"
+                : "In Progress",
           passengerName: r.rider
-            ? `${r.rider.first_name} ${r.rider.last_name}`.trim()
+            ? `${r.rider.first_name || ""} ${r.rider.last_name || ""}`.trim()
             : "",
           driverName: r.driver?.user
-            ? `${r.driver.user.first_name} ${r.driver.user.last_name}`.trim()
+            ? `${r.driver.user.first_name || ""} ${r.driver.user.last_name || ""}`.trim()
             : "",
           driverRating: Number(r.driver?.rating) || 4.85,
           vehicleModel: r.driver?.vehicle?.model || "",
@@ -163,8 +184,8 @@ export const fetchRideHistoryThunk = createAsyncThunk(
           otp: r.otp || "",
         })
       );
-    } catch (err: any) {
-      return rejectWithValue(err.message || "Failed to load rides");
+    } catch (err: unknown) {
+      return rejectWithValue(getErrorMessage(err, "Failed to load rides"));
     }
   }
 );
@@ -235,8 +256,8 @@ export const requestRideThunk = createAsyncThunk(
         otp,
         status: rideData?.status || "REQUESTED",
       };
-    } catch (err: any) {
-      return rejectWithValue(err.message || "Failed to request ride");
+    } catch (err: unknown) {
+      return rejectWithValue(getErrorMessage(err, "Failed to request ride"));
     }
   }
 );
@@ -256,7 +277,7 @@ export const cancelRideThunk = createAsyncThunk(
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: payload.reason || "Cancelled by user" }),
-      }).catch(() => {});
+      }).catch(() => { });
 
       socketService.cancelRide(
         payload.rideId,
@@ -264,8 +285,8 @@ export const cancelRideThunk = createAsyncThunk(
         payload.cancelledBy
       );
       return payload.rideId;
-    } catch (err: any) {
-      return rejectWithValue(err.message || "Failed to cancel ride");
+    } catch (err: unknown) {
+      return rejectWithValue(getErrorMessage(err, "Failed to cancel ride"));
     }
   }
 );
@@ -301,12 +322,34 @@ const initialState: RideState = {
   rideError: null,
 };
 
+const emptyDriverInfo: DriverInfo = {
+  name: "",
+  rating: 4.85,
+  rides: 0,
+  vehicleModel: "",
+  vehiclePlate: "",
+  avatar: "/amit-driver.jpg",
+  etaMinutes: 0,
+  distanceKm: 0,
+  phone: "",
+};
+
+function clearActiveRideState(state: RideState) {
+  state.rideId = "";
+  state.currentRideOtp = "";
+  state.driverInfo = { ...emptyDriverInfo };
+  state.isSubmittingRide = false;
+}
+
 export const rideSlice = createSlice({
   name: "ride",
   initialState,
   reducers: {
     setRiderStep: (state, action: PayloadAction<RiderStep>) => {
       state.riderStep = action.payload;
+      if (action.payload === "booking") {
+        state.rideError = null;
+      }
     },
     setSelectedCab: (
       state,
@@ -342,6 +385,9 @@ export const rideSlice = createSlice({
     },
     setRidesSearched: (state, action: PayloadAction<boolean>) => {
       state.ridesSearched = action.payload;
+      if (action.payload) {
+        state.rideError = null;
+      }
     },
     setDriverSearchStep: (state, action: PayloadAction<number>) => {
       state.driverSearchStep = action.payload;
@@ -374,6 +420,7 @@ export const rideSlice = createSlice({
     startFindingDriver: (state) => {
       state.riderStep = "finding_driver";
       state.driverSearchStep = 0;
+      state.rideError = null;
     },
     rideAcceptedFromSocket: (
       state,
@@ -392,12 +439,19 @@ export const rideSlice = createSlice({
       if (action.payload.rideId) {
         state.rideId = action.payload.rideId;
       }
+      state.rideError = null;
       state.riderStep = "driver_arriving";
     },
     tripStartedFromSocket: (state) => {
       state.riderStep = "trip_active";
     },
+    rideDeclinedByDriver: (state, action: PayloadAction<string>) => {
+      clearActiveRideState(state);
+      state.riderStep = "booking";
+      state.rideError = action.payload;
+    },
     cancelRide: (state) => {
+      clearActiveRideState(state);
       state.riderStep = "booking";
     },
     completeRideManually: (state) => {
@@ -421,8 +475,10 @@ export const rideSlice = createSlice({
       state.bookings = [newRide, ...state.bookings];
     },
     resetToNewBooking: (state) => {
+      clearActiveRideState(state);
       state.riderStep = "booking";
       state.ridesSearched = false;
+      state.rideError = null;
     },
     addBooking: (state, action: PayloadAction<BookingItem>) => {
       state.bookings = [action.payload, ...state.bookings];
@@ -463,6 +519,7 @@ export const rideSlice = createSlice({
           (action.payload as string) || "Failed to request ride";
       })
       .addCase(cancelRideThunk.fulfilled, (state) => {
+        clearActiveRideState(state);
         state.riderStep = "booking";
       });
   },
@@ -485,6 +542,7 @@ export const {
   startFindingDriver,
   rideAcceptedFromSocket,
   tripStartedFromSocket,
+  rideDeclinedByDriver,
   cancelRide,
   completeRideManually,
   resetToNewBooking,

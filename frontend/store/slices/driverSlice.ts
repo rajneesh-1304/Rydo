@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { Coordinates } from "@/components/dashboard/map/types";
 import { socketService } from "@/services/socketService";
+import { getErrorMessage } from "@/lib/errors";
 
 export interface IncomingRideDetails {
   fare: number;
@@ -37,7 +38,7 @@ export interface DriverState {
 }
 
 const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5001";
+  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8080";
 
 export const toggleDriverOnlineThunk = createAsyncThunk(
   "driver/toggleOnline",
@@ -56,8 +57,10 @@ export const toggleDriverOnlineThunk = createAsyncThunk(
       });
 
       return payload.isOnline;
-    } catch (err: any) {
-      return rejectWithValue(err.message || "Failed to toggle online status");
+    } catch (err: unknown) {
+      return rejectWithValue(
+        getErrorMessage(err, "Failed to toggle online status")
+      );
     }
   }
 );
@@ -91,9 +94,10 @@ export const verifyDriverOtpThunk = createAsyncThunk(
       }
 
       return { success: true, rideId: payload.rideId };
-    } catch (err: any) {
-      dispatch(setOtpError(err.message));
-      return rejectWithValue(err.message);
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, "Invalid OTP code");
+      dispatch(setOtpError(msg));
+      return rejectWithValue(msg);
     }
   }
 );
@@ -109,7 +113,7 @@ export const completeDriverTripThunk = createAsyncThunk(
 
     await fetch(`${BACKEND_URL}/rides/${payload.rideId}/complete`, {
       method: "PATCH",
-    }).catch(() => {});
+    }).catch(() => { });
 
     setTimeout(() => {
       dispatch(resetDriverToIdle());
@@ -173,6 +177,7 @@ export const driverSlice = createSlice({
     },
     rejectIncomingRequest: (state) => {
       state.hasIncomingRideRequest = false;
+      state.incomingRideDetails = null;
     },
     tripStartedSuccess: (state) => {
       state.driverTripState = "in_progress";
@@ -189,6 +194,9 @@ export const driverSlice = createSlice({
     resetDriverToIdle: (state) => {
       state.driverTripState = "idle";
       state.hasIncomingRideRequest = false;
+      state.incomingRideDetails = null;
+      state.driverEnteredOtp = "";
+      state.otpError = "";
     },
   },
   extraReducers: (builder) => {

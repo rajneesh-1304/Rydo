@@ -1,4 +1,4 @@
-# 🚖 Taxii (Rydo) - Full-Stack Ride Hailing Application
+x# 🚖 Taxii (Rydo) - Full-Stack Ride Hailing Application
 
 A full-stack, real-time ride-hailing platform built with a high-performance **NestJS & PostgreSQL** backend and a responsive **Next.js 16 (Turbopack) & Redux Toolkit** frontend.
 
@@ -38,7 +38,7 @@ A full-stack, real-time ride-hailing platform built with a high-performance **Ne
 ```
 This automatically:
 - Boots the local PostgreSQL server on port `5433` (database: `taxii_auth`).
-- Builds and starts the NestJS API & WebSocket Gateway on `http://localhost:5001`.
+- Builds and starts the NestJS API & WebSocket Gateway on `http://localhost:8080`.
 - Starts the Next.js Frontend on `http://localhost:3000` (or `3001`).
 
 ### 2. Stop All Services
@@ -75,7 +75,7 @@ This automatically:
 
 ## 🔌 API & WebSocket Reference
 
-### REST Endpoints (`http://localhost:5001`)
+### REST Endpoints (`http://localhost:8080`)
 - `GET /drivers/nearby?lat=...&lng=...&cabType=...` - Retrieve active drivers within radius.
 - `GET /drivers/:uuid` - Get driver details.
 - `POST /drivers` - Register new driver.
@@ -88,7 +88,7 @@ This automatically:
 - `PATCH /rides/:uuid/cancel` - Cancel active ride.
 - `GET /rides/:uuid` - Retrieve ride information.
 
-### WebSocket Events (`ws://localhost:5001`)
+### WebSocket Events (`ws://localhost:8080`)
 | Event | Direction | Payload / Purpose |
 |---|---|---|
 | `register` | Client → Server | Register socket as rider or driver (`userId`, `role`) |

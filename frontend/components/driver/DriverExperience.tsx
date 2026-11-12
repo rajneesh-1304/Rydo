@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Box, Typography, Switch, IconButton } from "@mui/material";
+import { Box, Typography, Switch, IconButton, Alert, Button } from "@mui/material";
 import PhoneIcon from "@mui/icons-material/Phone";
 import ChatIcon from "@mui/icons-material/Chat";
 import NavigationIcon from "@mui/icons-material/Navigation";
@@ -17,7 +17,13 @@ import MapComponent from "../dashboard/map/Map";
 import { useTaxii } from "@/context/TaxiiContext";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { addMessage } from "@/store/slices/chatSlice";
+import {
+  setDriverGpsStatus,
+  updateDriverLiveLocationThunk,
+} from "@/store/slices/locationSlice";
+import { requestDriverGpsLocation } from "@/hooks/useLiveLocationTracking";
 import { socketService } from "@/services/socketService";
+import { formatCurrentTime, generateMessageId } from "@/lib/formatters";
 import styles from "./DriverExperience.module.scss";
 
 export const DriverExperience: React.FC = () => {
@@ -34,7 +40,7 @@ export const DriverExperience: React.FC = () => {
     setDriverTripState,
     acceptIncomingRequest,
     rejectIncomingRequest,
-    startDriverTripWithOtp,
+    verifyDriverOtp,
     finishDriverTrip,
     cancelRide,
     otpError,
@@ -48,6 +54,7 @@ export const DriverExperience: React.FC = () => {
   const dispatch = useAppDispatch();
   const chatMessages = useAppSelector((state) => state.chat.messages);
   const rideId = useAppSelector((state) => state.ride.rideId);
+  const driverGpsStatus = useAppSelector((state) => state.location.driverGpsStatus);
 
   const [activeTab, setActiveTab] = useState<"dashboard" | "earnings">("dashboard");
   const [showDriverChat, setShowDriverChat] = useState(false);
@@ -66,27 +73,22 @@ export const DriverExperience: React.FC = () => {
     const text = (customText || driverChatText).trim();
     if (!text) return;
 
-    const timeStr = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
     const activeRideId = rideId || incomingRideDetails.rideId || "";
-    const msgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const msgId = generateMessageId();
     const msg = {
       id: msgId,
       rideId: activeRideId,
       sender: driverProfile.name,
       senderRole: "driver" as const,
       text,
-      time: timeStr,
+      time: formatCurrentTime(),
     };
 
     dispatch(addMessage(msg));
     socketService.sendMessage({
       id: msgId,
       rideId: activeRideId,
-      senderId: driverProfile.uuid || "d-amit-124",
+      senderId: driverProfile.uuid,
       senderName: driverProfile.name,
       senderRole: "driver",
       text,
@@ -100,7 +102,7 @@ export const DriverExperience: React.FC = () => {
       setOtpError("Please enter the 4-digit code provided by the passenger.");
       return;
     }
-    const success = startDriverTripWithOtp(otpInput.trim());
+    const success = verifyDriverOtp(otpInput.trim());
     if (success) {
       setOtpInput("");
     }
@@ -112,14 +114,7 @@ export const DriverExperience: React.FC = () => {
     setDriverTripState("idle");
   };
 
-  const tripOriginCoords =
-    driverTripState === "in_progress"
-      ? incomingRideDetails.pickupCoords
-      : { lat: 30.7425, lng: 76.7675 };
-  const targetLocation =
-    driverTripState === "in_progress"
-      ? incomingRideDetails.dropoffCoords
-      : incomingRideDetails.pickupCoords;
+  const activeRideId = rideId || incomingRideDetails.rideId;
 
   return (
     <Box className={styles.pageContainer}>
@@ -152,8 +147,15 @@ export const DriverExperience: React.FC = () => {
                   <Switch
                     checked={isDriverOnline}
                     onChange={(e) => {
-                      setIsDriverOnline(e.target.checked);
-                      if (!e.target.checked) {
+                      const nextOnline = e.target.checked;
+                      setIsDriverOnline(nextOnline);
+                      if (nextOnline) {
+                        requestDriverGpsLocation(
+                          dispatch,
+                          driverProfile.uuid,
+                          activeRideId
+                        );
+                      } else {
                         setHasIncomingRideRequest(false);
                       }
                     }}
@@ -187,6 +189,39 @@ export const DriverExperience: React.FC = () => {
 
             {activeTab === "dashboard" && (
               <>
+                {(driverGpsStatus === "denied" ||
+                  driverGpsStatus === "unavailable" ||
+                  driverGpsStatus === "requesting") && (
+                  <Alert
+                    severity={driverGpsStatus === "denied" ? "warning" : "info"}
+                    sx={{ mb: 1.5, fontSize: "12px", alignItems: "center" }}
+                    action={
+                      driverGpsStatus !== "requesting" ? (
+                        <Button
+                          color="inherit"
+                          size="small"
+                          onClick={() =>
+                            requestDriverGpsLocation(
+                              dispatch,
+                              driverProfile.uuid,
+                              activeRideId
+                            )
+                          }
+                          sx={{ fontWeight: 700, textTransform: "none" }}
+                        >
+                          Enable GPS
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {driverGpsStatus === "requesting"
+                      ? "Requesting your live GPS location..."
+                      : driverGpsStatus === "denied"
+                      ? "Location permission denied. Allow GPS access so passengers can track your live location."
+                      : "Unable to detect live GPS location."}
+                  </Alert>
+                )}
+
                 <div className={styles.statsRibbon}>
                   <div className={styles.statCol}>
                     <span className={styles.statLabel}>Today&apos;s Earnings</span>
@@ -491,15 +526,33 @@ export const DriverExperience: React.FC = () => {
 
         <Box className={styles.mapCard}>
           <MapComponent
-            initialCenter={tripOriginCoords}
+            initialCenter={{ lat: driverLiveLocation.lat, lng: driverLiveLocation.lng }}
             zoom={14}
             showSearchOverlay={false}
             showControls={true}
-            pickupCoords={tripOriginCoords}
-            dropoffCoords={driverTripState !== "idle" ? targetLocation : null}
-            liveDriverCoords={
-              driverTripState !== "idle" ? driverLiveLocation : null
+            interactivePins={false}
+            pickupCoords={
+              driverTripState !== "idle"
+                ? incomingRideDetails.pickupCoords
+                : undefined
             }
+            dropoffCoords={
+              driverTripState !== "idle"
+                ? incomingRideDetails.dropoffCoords
+                : null
+            }
+            liveDriverCoords={driverLiveLocation}
+            onRecenterLocation={(coords) => {
+              dispatch(setDriverGpsStatus("granted"));
+              dispatch(
+                updateDriverLiveLocationThunk({
+                  driverId: driverProfile.uuid,
+                  rideId: activeRideId || undefined,
+                  lat: coords.lat,
+                  lng: coords.lng,
+                })
+              );
+            }}
           />
         </Box>
       </Box>

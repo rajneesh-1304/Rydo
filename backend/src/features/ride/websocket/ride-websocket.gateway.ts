@@ -84,6 +84,8 @@ export interface ActiveRideState {
   status: RideStatus;
   otp: string;
   driverLocation?: { lat: number; lng: number; heading?: number; speed?: number };
+  offeredDriverId?: string;
+  declinedDriverIds?: string[];
   createdAt: number;
 }
 
@@ -137,11 +139,13 @@ export class RideWebsocketGateway
     });
   }
 
-  handleDisconnect(client: Socket) {
+  async handleDisconnect(client: Socket) {
+    let disconnectedDriverId: string | null = null;
     for (const [driverId, sockId] of this.driverSockets.entries()) {
       if (sockId === client.id) {
         this.driverSockets.delete(driverId);
         this.onlineDrivers.delete(driverId);
+        disconnectedDriverId = driverId;
         break;
       }
     }
@@ -149,6 +153,30 @@ export class RideWebsocketGateway
       if (sockId === client.id) {
         this.riderSockets.delete(riderId);
         break;
+      }
+    }
+
+    if (disconnectedDriverId) {
+      if (this.driverRepository) {
+        await this.driverRepository
+          .update({ uuid: disconnectedDriverId }, { is_online: false })
+          .catch(() => {});
+        await this.broadcastNearbyDrivers();
+      }
+      for (const ride of this.activeRides.values()) {
+        if (
+          ride.status === RideStatus.REQUESTED &&
+          ride.offeredDriverId === disconnectedDriverId
+        ) {
+          ride.declinedDriverIds = Array.from(
+            new Set([...(ride.declinedDriverIds || []), disconnectedDriverId]),
+          );
+          ride.offeredDriverId = undefined;
+          await this.offerRideToNextDriverOrCancel(
+            ride,
+            'Driver went offline. Please book a new ride.',
+          );
+        }
       }
     }
   }
@@ -188,34 +216,198 @@ export class RideWebsocketGateway
     }
   }
 
-  private async resolveNearestDriverProfile(
-    lat: number,
-    lng: number,
-    cabType?: string,
+  private calculateDistanceKm(
+    lat1: number,
+    lng1: number,
+    lat2: number,
+    lng2: number,
+  ): number {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLng = ((lng2 - lng1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLng / 2) *
+        Math.sin(dLng / 2);
+    return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  }
+
+  private emitToRideParticipants(
+    rideId: string,
+    ride: ActiveRideState | undefined,
+    event: string,
+    payload: unknown,
   ) {
-    const closestDriver = this.driverRepository
-      ? await this.driverRepository.findNearestDriver(lat, lng, cabType)
-      : null;
+    this.server.to(`ride_${rideId}`).emit(event, payload);
+    const targetedSockets = new Set<string>();
+    if (ride?.riderId) {
+      const riderSocketId = this.riderSockets.get(ride.riderId);
+      if (riderSocketId) targetedSockets.add(riderSocketId);
+    }
+    if (ride?.driverId) {
+      const driverSocketId = this.driverSockets.get(ride.driverId);
+      if (driverSocketId) targetedSockets.add(driverSocketId);
+    }
+    for (const sockId of targetedSockets) {
+      const sock = this.server.sockets.sockets.get(sockId);
+      if (sock && !sock.rooms.has(`ride_${rideId}`)) {
+        sock.emit(event, payload);
+      }
+    }
+  }
 
-    const driverLat = closestDriver?.current_latitude
-      ? Number(closestDriver.current_latitude)
-      : 30.7425;
-    const driverLng = closestDriver?.current_longitude
-      ? Number(closestDriver.current_longitude)
-      : 76.7675;
+  private async broadcastNearbyDrivers() {
+    if (!this.driverRepository || !this.server) return;
+    const updatedList = await this.driverRepository
+      .findNearbyDrivers(30.7333, 76.7794, 50)
+      .catch(() => []);
+    this.server.emit('nearby-drivers-list', updatedList);
+  }
 
-    return {
-      driverId: closestDriver?.uuid || 'd-amit-124',
-      driverName: closestDriver?.user
-        ? `${closestDriver.user.first_name} ${closestDriver.user.last_name}`
-        : 'Captain',
-      driverPhone: closestDriver?.user?.phone || '+91 98123 45678',
-      vehicleModel: closestDriver?.vehicle?.model || 'Maruti Suzuki Swift',
-      vehiclePlate: closestDriver?.vehicle?.plate_number || 'PB 01 AB 1234',
-      driverRating: Number(closestDriver?.rating) || 4.85,
-      lat: driverLat,
-      lng: driverLng,
+  private isDriverBusy(driverId: string): boolean {
+    for (const ride of this.activeRides.values()) {
+      if (
+        ride.driverId === driverId &&
+        (ride.status === RideStatus.ACCEPTED ||
+          ride.status === RideStatus.ARRIVING ||
+          ride.status === RideStatus.IN_PROGRESS)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async findConnectedMatchingDriver(
+    pickupCoords: { lat: number; lng: number },
+    cabType: string,
+    excludedIds: Set<string>,
+  ) {
+    const requestedCab = (cabType || 'Sedan').trim().toLowerCase();
+    const candidates: Array<{
+      driverId: string;
+      socketId: string;
+      driverName: string;
+      driverPhone: string;
+      vehicleModel: string;
+      vehiclePlate: string;
+      driverRating: number;
+      lat: number;
+      lng: number;
+      distanceKm: number;
+    }> = [];
+
+    for (const [driverId, entry] of this.onlineDrivers.entries()) {
+      if (excludedIds.has(driverId)) continue;
+      if (this.isDriverBusy(driverId)) continue;
+      const socketId = this.driverSockets.get(driverId) || entry.socketId;
+      if (!socketId || !this.server.sockets.sockets.has(socketId)) continue;
+
+      const driver = this.driverRepository
+        ? await this.driverRepository.findDriver(driverId).catch(() => null)
+        : null;
+      if (!driver || !driver.is_online) continue;
+
+      const driverCab = (driver.vehicle?.cab_type || 'Sedan')
+        .trim()
+        .toLowerCase();
+      if (driverCab !== requestedCab) continue;
+
+      const lat =
+        entry.location?.lat ?? Number(driver.current_latitude || 30.7333);
+      const lng =
+        entry.location?.lng ?? Number(driver.current_longitude || 76.7794);
+
+      candidates.push({
+        driverId,
+        socketId,
+        driverName: driver.user
+          ? `${driver.user.first_name} ${driver.user.last_name}`.trim()
+          : 'Captain',
+        driverPhone: driver.user?.phone || '',
+        vehicleModel: driver.vehicle?.model || '',
+        vehiclePlate: driver.vehicle?.plate_number || '',
+        driverRating: Number(driver.rating) || 4.85,
+        lat,
+        lng,
+        distanceKm: this.calculateDistanceKm(
+          pickupCoords.lat,
+          pickupCoords.lng,
+          lat,
+          lng,
+        ),
+      });
+    }
+
+    candidates.sort((a, b) => a.distanceKm - b.distanceKm);
+    return candidates[0] || null;
+  }
+
+  private async offerRideToNextDriverOrCancel(
+    ride: ActiveRideState,
+    declineReason: string,
+  ) {
+    const excluded = new Set(ride.declinedDriverIds || []);
+    const nextMatch = await this.findConnectedMatchingDriver(
+      ride.pickupCoords,
+      ride.cabType,
+      excluded,
+    );
+
+    if (nextMatch) {
+      ride.offeredDriverId = nextMatch.driverId;
+      ride.driverId = nextMatch.driverId;
+      ride.driverName = nextMatch.driverName;
+      ride.driverPhone = nextMatch.driverPhone;
+      ride.vehicleModel = nextMatch.vehicleModel;
+      ride.vehiclePlate = nextMatch.vehiclePlate;
+      ride.driverRating = nextMatch.driverRating;
+      ride.driverLocation = { lat: nextMatch.lat, lng: nextMatch.lng };
+
+      this.server.to(nextMatch.socketId).emit('incoming-ride-request', {
+        rideId: ride.id,
+        fare: ride.fare,
+        distance: '4.8 km',
+        duration: '12 min',
+        passengerName: ride.riderName,
+        passengerRating: 4.9,
+        passengerPhone: ride.riderPhone || '',
+        pickup: ride.pickupAddress,
+        dropoff: ride.dropoffAddress,
+        pickupCoords: ride.pickupCoords,
+        dropoffCoords: ride.dropoffCoords,
+        cabType: ride.cabType,
+      });
+      return { reassigned: true, driverId: nextMatch.driverId };
+    }
+
+    ride.status = RideStatus.CANCELLED;
+    ride.offeredDriverId = undefined;
+    ride.driverId = undefined;
+
+    if (this.rideRepository) {
+      await this.rideRepository
+        .update(
+          { uuid: ride.id },
+          {
+            status: RideStatus.CANCELLED,
+            driver_id: null,
+            cancelled_at: new Date().toISOString(),
+          },
+        )
+        .catch(() => {});
+    }
+
+    const payload = {
+      rideId: ride.id,
+      status: RideStatus.CANCELLED,
+      reason: declineReason,
+      cancelledBy: 'driver',
     };
+    this.emitToRideParticipants(ride.id, ride, 'ride-declined', payload);
+    return { reassigned: false };
   }
 
   @SubscribeMessage('driver-toggle-online')
@@ -345,20 +537,38 @@ export class RideWebsocketGateway
   }
 
   @SubscribeMessage('register')
-  handleRegister(
+  async handleRegister(
     @ConnectedSocket() client: Socket,
     @MessageBody()
-    data: { userId: string; role: 'rider' | 'driver'; name?: string },
+    data: {
+      userId: string;
+      role: 'rider' | 'driver';
+      name?: string;
+      isOnline?: boolean;
+    },
   ) {
     if (!data?.userId) return;
 
     if (data.role === 'driver') {
       this.driverSockets.set(data.userId, client.id);
-      this.onlineDrivers.set(data.userId, {
-        socketId: client.id,
-        status: 'online',
-      });
       client.join('drivers_channel');
+      const shouldBeOnline = data.isOnline !== false;
+      if (shouldBeOnline) {
+        const existing = this.onlineDrivers.get(data.userId);
+        this.onlineDrivers.set(data.userId, {
+          socketId: client.id,
+          location: existing?.location,
+          status: 'online',
+        });
+      } else {
+        this.onlineDrivers.delete(data.userId);
+      }
+      if (this.driverRepository) {
+        await this.driverRepository
+          .update({ uuid: data.userId }, { is_online: shouldBeOnline })
+          .catch(() => {});
+        await this.broadcastNearbyDrivers();
+      }
     } else {
       this.riderSockets.set(data.userId, client.id);
       client.join('riders_channel');
@@ -394,33 +604,71 @@ export class RideWebsocketGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() data: RideRequestPayload,
   ) {
+    if (!data?.riderId) {
+      return { success: false, message: 'Rider authentication required' };
+    }
+
     const rideId = data.rideId || `BK-${Math.floor(1000 + Math.random() * 9000)}`;
     const existingDbRide = this.rideRepository
       ? await this.rideRepository.findOne({ where: { uuid: rideId } }).catch(() => null)
       : null;
 
+    const riderUser = this.userRepository
+      ? await this.userRepository.findByUuid(data.riderId).catch(() => null)
+      : null;
+
+    const resolvedRiderName = riderUser
+      ? `${riderUser.first_name || ''} ${riderUser.last_name || ''}`.trim() ||
+        data.riderName
+      : data.riderName;
+    const resolvedRiderPhone = riderUser?.phone || data.riderPhone || '';
+
+    this.riderSockets.set(data.riderId, client.id);
+    client.join('riders_channel');
+
+    const match = await this.findConnectedMatchingDriver(
+      data.pickupCoords,
+      data.cabType,
+      new Set(),
+    );
+
+    if (!match) {
+      if (existingDbRide && this.rideRepository) {
+        await this.rideRepository
+          .update(
+            { uuid: rideId },
+            {
+              status: RideStatus.CANCELLED,
+              driver_id: null,
+              cancelled_at: new Date().toISOString(),
+            },
+          )
+          .catch(() => {});
+      }
+
+      const reason = `No ${data.cabType} driver is currently online. Please try another ride type or check back shortly.`;
+      client.emit('no-drivers-available', {
+        rideId,
+        status: RideStatus.CANCELLED,
+        reason,
+      });
+      return { success: false, rideId, message: reason };
+    }
+
     const otp =
       existingDbRide?.otp || Math.floor(1000 + Math.random() * 9000).toString();
 
-    const driverInfo = await this.resolveNearestDriverProfile(
-      data.pickupCoords.lat,
-      data.pickupCoords.lng,
-      data.cabType,
-    );
-
-    const dbRiderId = data.riderId || 'u-rajneesh-38';
-
     const rideState: ActiveRideState = {
       id: rideId,
-      riderId: dbRiderId,
-      riderName: data.riderName,
-      riderPhone: data.riderPhone || '+91 98765 12340',
-      driverId: driverInfo.driverId,
-      driverName: driverInfo.driverName,
-      driverPhone: driverInfo.driverPhone,
-      vehicleModel: driverInfo.vehicleModel,
-      vehiclePlate: driverInfo.vehiclePlate,
-      driverRating: driverInfo.driverRating,
+      riderId: data.riderId,
+      riderName: resolvedRiderName,
+      riderPhone: resolvedRiderPhone,
+      driverId: match.driverId,
+      driverName: match.driverName,
+      driverPhone: match.driverPhone,
+      vehicleModel: match.vehicleModel,
+      vehiclePlate: match.vehiclePlate,
+      driverRating: match.driverRating,
       pickupAddress: data.pickupAddress,
       pickupCoords: data.pickupCoords,
       dropoffAddress: data.dropoffAddress,
@@ -429,7 +677,9 @@ export class RideWebsocketGateway
       cabType: data.cabType,
       status: RideStatus.REQUESTED,
       otp,
-      driverLocation: { lat: driverInfo.lat, lng: driverInfo.lng },
+      driverLocation: { lat: match.lat, lng: match.lng },
+      offeredDriverId: match.driverId,
+      declinedDriverIds: [],
       createdAt: Date.now(),
     };
 
@@ -437,28 +687,11 @@ export class RideWebsocketGateway
     client.join(`ride_${rideId}`);
 
     if (!existingDbRide && this.rideRepository) {
-      if (this.userRepository) {
-        const riderUser = await this.userRepository
-          .findByUuid(dbRiderId)
-          .catch(() => null);
-        if (!riderUser) {
-          const newUser = this.userRepository.create({
-            uuid: dbRiderId,
-            first_name: data.riderName?.split(' ')[0] || 'Rider',
-            last_name: data.riderName?.split(' ').slice(1).join(' ') || 'User',
-            email: `${dbRiderId}@taxii.in`,
-            phone: data.riderPhone || '+91 98765 12340',
-            is_verified: true,
-          });
-          await this.userRepository.saveUser(newUser).catch(() => {});
-        }
-      }
-
       await this.rideRepository
         .save({
           uuid: rideId,
-          rider_id: dbRiderId,
-          driver_id: driverInfo.driverId,
+          rider_id: data.riderId,
+          driver_id: match.driverId,
           pickup_address: data.pickupAddress,
           pickup_latitude: String(data.pickupCoords.lat),
           pickup_longitude: String(data.pickupCoords.lng),
@@ -482,42 +715,20 @@ export class RideWebsocketGateway
       message: 'Searching for nearby drivers...',
     });
 
-    const incomingData = {
+    this.server.to(match.socketId).emit('incoming-ride-request', {
       rideId,
       fare: data.fare,
       distance: data.distance || '4.8 km',
       duration: data.duration || '12 min',
-      passengerName: data.riderName,
+      passengerName: resolvedRiderName,
       passengerRating: 4.9,
-      passengerPhone: data.riderPhone || '+91 98765 12340',
+      passengerPhone: resolvedRiderPhone,
       pickup: data.pickupAddress,
       dropoff: data.dropoffAddress,
       pickupCoords: data.pickupCoords,
       dropoffCoords: data.dropoffCoords,
       cabType: data.cabType,
-    };
-
-    this.server.to('drivers_channel').emit('incoming-ride-request', incomingData);
-    this.server.emit('incoming-ride-request', incomingData);
-
-    setTimeout(async () => {
-      const current = this.activeRides.get(rideId);
-      if (current && current.status === RideStatus.REQUESTED) {
-        await this.dispatchDriverAcceptance({
-          rideId,
-          driverId: driverInfo.driverId,
-          driverName: driverInfo.driverName,
-          driverRating: driverInfo.driverRating,
-          vehicleModel: driverInfo.vehicleModel,
-          vehiclePlate: driverInfo.vehiclePlate,
-          phone: driverInfo.driverPhone,
-          avatar: '/amit-driver.jpg',
-          etaMinutes: 3,
-          lat: driverInfo.lat,
-          lng: driverInfo.lng,
-        });
-      }
-    }, 2800);
+    });
 
     return { success: true, rideId, otp };
   }
@@ -525,27 +736,63 @@ export class RideWebsocketGateway
   @SubscribeMessage('fast-match')
   async handleFastMatch(@MessageBody() data: { rideId: string }) {
     const ride = this.activeRides.get(data?.rideId);
-    if (!ride) return { success: false, message: 'Ride not found' };
+    if (!ride || ride.status !== RideStatus.REQUESTED) {
+      return { success: false, message: 'Ride is no longer active' };
+    }
 
-    const driverInfo = await this.resolveNearestDriverProfile(
-      ride.pickupCoords.lat,
-      ride.pickupCoords.lng,
+    const match = await this.findConnectedMatchingDriver(
+      ride.pickupCoords,
       ride.cabType,
+      new Set(ride.declinedDriverIds || []),
     );
 
-    return this.dispatchDriverAcceptance({
-      rideId: data.rideId,
-      driverId: driverInfo.driverId,
-      driverName: driverInfo.driverName,
-      driverRating: driverInfo.driverRating,
-      vehicleModel: driverInfo.vehicleModel,
-      vehiclePlate: driverInfo.vehiclePlate,
-      phone: driverInfo.driverPhone,
-      avatar: '/amit-driver.jpg',
-      etaMinutes: 3,
-      lat: driverInfo.lat,
-      lng: driverInfo.lng,
+    if (!match) {
+      await this.offerRideToNextDriverOrCancel(
+        ride,
+        `No ${ride.cabType} driver is currently online. Please book a new ride.`,
+      );
+      return { success: false, message: 'No matching online driver available' };
+    }
+
+    ride.offeredDriverId = match.driverId;
+    this.server.to(match.socketId).emit('incoming-ride-request', {
+      rideId: ride.id,
+      fare: ride.fare,
+      distance: '4.8 km',
+      duration: '12 min',
+      passengerName: ride.riderName,
+      passengerRating: 4.9,
+      passengerPhone: ride.riderPhone || '',
+      pickup: ride.pickupAddress,
+      dropoff: ride.dropoffAddress,
+      pickupCoords: ride.pickupCoords,
+      dropoffCoords: ride.dropoffCoords,
+      cabType: ride.cabType,
     });
+
+    return { success: true, driverId: match.driverId };
+  }
+
+  @SubscribeMessage('decline-ride')
+  async handleDeclineRide(
+    @MessageBody() data: { rideId: string; driverId: string; reason?: string },
+  ) {
+    const ride = this.activeRides.get(data?.rideId);
+    if (!ride || ride.status !== RideStatus.REQUESTED) {
+      return { success: false, message: 'Ride is no longer pending' };
+    }
+
+    ride.declinedDriverIds = Array.from(
+      new Set([...(ride.declinedDriverIds || []), data.driverId].filter(Boolean)),
+    );
+    ride.offeredDriverId = undefined;
+
+    const result = await this.offerRideToNextDriverOrCancel(
+      ride,
+      data.reason || 'Driver declined your ride. Please book a new ride.',
+    );
+
+    return { success: true, ...result };
   }
 
   public async dispatchDriverAcceptance(
@@ -553,14 +800,25 @@ export class RideWebsocketGateway
     client?: Socket,
   ) {
     let ride = this.activeRides.get(data.rideId);
+    if (ride && ride.status !== RideStatus.REQUESTED) {
+      return { success: false, message: 'Ride is no longer available' };
+    }
+
     if (!ride) {
       const dbRide = this.rideRepository
         ? await this.rideRepository.findOne({ where: { uuid: data.rideId } }).catch(() => null)
         : null;
+      if (
+        dbRide &&
+        (dbRide.status === RideStatus.CANCELLED ||
+          dbRide.status === RideStatus.COMPLETED)
+      ) {
+        return { success: false, message: 'Ride is no longer available' };
+      }
 
       ride = {
         id: data.rideId,
-        riderId: dbRide?.rider_id || 'u-rajneesh-38',
+        riderId: dbRide?.rider_id || '',
         riderName: 'Passenger',
         pickupAddress: dbRide?.pickup_address || '',
         pickupCoords: {
@@ -640,8 +898,7 @@ export class RideWebsocketGateway
       otp: ride.otp,
     };
 
-    this.server.to(`ride_${data.rideId}`).emit('ride-accepted', payload);
-    this.server.emit('ride-accepted', payload);
+    this.emitToRideParticipants(data.rideId, ride, 'ride-accepted', payload);
 
     return { success: true, otp: ride.otp, driver: payload.driver };
   }
@@ -658,6 +915,11 @@ export class RideWebsocketGateway
   async handleUpdateLocation(@MessageBody() data: LocationPayload) {
     if (!data?.lat || !data?.lng) return;
 
+    if (data.driverId && this.onlineDrivers.has(data.driverId)) {
+      const current = this.onlineDrivers.get(data.driverId)!;
+      current.location = { lat: data.lat, lng: data.lng };
+    }
+
     if (data.rideId && this.activeRides.has(data.rideId)) {
       const ride = this.activeRides.get(data.rideId)!;
       ride.driverLocation = {
@@ -667,7 +929,7 @@ export class RideWebsocketGateway
         speed: data.speed,
       };
 
-      this.server.to(`ride_${data.rideId}`).emit('location-updated', {
+      this.emitToRideParticipants(data.rideId, ride, 'location-updated', {
         driverId: data.driverId,
         rideId: data.rideId,
         lat: data.lat,
@@ -730,8 +992,7 @@ export class RideWebsocketGateway
         message: 'OTP verified successfully',
       };
 
-      this.server.to(`ride_${data.rideId}`).emit('trip-started', response);
-      this.server.emit('trip-started', response);
+      this.emitToRideParticipants(data.rideId, ride, 'trip-started', response);
 
       return response;
     }
@@ -764,8 +1025,8 @@ export class RideWebsocketGateway
     }
     this.chatHistories.get(data.rideId)!.push(message);
 
-    this.server.to(`ride_${data.rideId}`).emit('receive-message', message);
-    this.server.emit('receive-message', message);
+    const ride = this.activeRides.get(data.rideId);
+    this.emitToRideParticipants(data.rideId, ride, 'receive-message', message);
 
     return { success: true, message };
   }
@@ -804,8 +1065,7 @@ export class RideWebsocketGateway
       timestamp: Date.now(),
     };
 
-    this.server.to(`ride_${data.rideId}`).emit('trip-completed', payload);
-    this.server.emit('trip-completed', payload);
+    this.emitToRideParticipants(data.rideId, ride, 'trip-completed', payload);
 
     return { success: true };
   }
@@ -839,8 +1099,7 @@ export class RideWebsocketGateway
       cancelledBy: data.cancelledBy || 'rider',
     };
 
-    this.server.to(`ride_${data.rideId}`).emit('ride-cancelled', payload);
-    this.server.emit('ride-cancelled', payload);
+    this.emitToRideParticipants(data.rideId, ride, 'ride-cancelled', payload);
 
     return { success: true };
   }

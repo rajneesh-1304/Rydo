@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Box } from "@mui/material";
 
 import "leaflet/dist/leaflet.css";
@@ -26,6 +26,7 @@ export const MapComponent: React.FC<MapProps> = ({
   zoom = 14,
   showSearchOverlay = false,
   showControls = true,
+  interactivePins = true,
   nearbyCabs = [],
   pickupCoords: externalPickup,
   dropoffCoords: externalDropoff,
@@ -34,6 +35,7 @@ export const MapComponent: React.FC<MapProps> = ({
   onPickupChange,
   onDropoffChange,
   onRouteChange,
+  onRecenterLocation,
   drawRouteDirectly,
 }) => {
   const liveLocation = useAppSelector(
@@ -54,23 +56,26 @@ export const MapComponent: React.FC<MapProps> = ({
   const isApproachPhase =
     riderStep === "driver_arriving" || driverTripState === "heading_to_pickup";
 
-  const rawLive =
-    externalLiveCoords || (isTrackingActive ? liveLocation : null);
-  const activeLiveCoords: LiveDriverCoords | null = rawLive
-    ? {
-        ...rawLive,
-        label: driverInfo.name
-          ? `${driverInfo.name} • Live GPS`
-          : "Driver • Live GPS",
-      }
-    : null;
+  const activeLiveCoords: LiveDriverCoords | null = useMemo(() => {
+    const liveSource =
+      externalLiveCoords || (isTrackingActive ? liveLocation : null);
+    if (!liveSource) return null;
+    return {
+      ...liveSource,
+      label: driverInfo.name
+        ? `${driverInfo.name} • Live GPS`
+        : "Driver • Live GPS",
+    };
+  }, [externalLiveCoords, isTrackingActive, liveLocation, driverInfo.name]);
 
-  const [pickupCoords, setPickupCoords] = useState<Coordinates>(
-    externalPickup || initialCenter
+  const [localPickup, setLocalPickup] = useState<Coordinates | null>(null);
+  const [localDropoff, setLocalDropoff] = useState<Coordinates | null | undefined>(
+    undefined
   );
-  const [dropoffCoords, setDropoffCoords] = useState<Coordinates | null>(
-    externalDropoff || null
-  );
+  const pickupCoords = externalPickup || localPickup || initialCenter;
+  const dropoffCoords =
+    externalDropoff !== undefined ? externalDropoff : (localDropoff ?? null);
+
   const [pickupAddress, setPickupAddress] = useState("Sector 22, Chandigarh");
   const [resolvedPickupAddress, setResolvedPickupAddress] = useState(
     "Sector 22, Chandigarh"
@@ -83,6 +88,7 @@ export const MapComponent: React.FC<MapProps> = ({
     containerRef,
     isLoading,
     setPickupMarker,
+    clearPickupMarker,
     setDropoffMarker,
     drawRoutePolyline,
     drawApproachPolyline,
@@ -93,13 +99,15 @@ export const MapComponent: React.FC<MapProps> = ({
   } = useLeafletMap({
     initialCenter,
     zoom,
+    interactivePins,
     nearbyCabs: isTrackingActive ? [] : nearbyCabs,
     liveDriverCoords: activeLiveCoords,
     onMapClick: async (coords) => {
+      if (!interactivePins) return;
       if (onMapClickCoords) {
         onMapClickCoords(coords);
       } else {
-        setDropoffCoords(coords);
+        setLocalDropoff(coords);
         setDropoffMarker(coords);
         onDropoffChange?.(coords);
 
@@ -110,7 +118,8 @@ export const MapComponent: React.FC<MapProps> = ({
       }
     },
     onPickupDragEnd: async (coords) => {
-      setPickupCoords(coords);
+      if (!interactivePins) return;
+      setLocalPickup(coords);
       onPickupChange?.(coords);
 
       const address = await reverseGeocodeLocation(coords);
@@ -120,7 +129,8 @@ export const MapComponent: React.FC<MapProps> = ({
       setResolvedPickupAddress(resolved);
     },
     onDropoffDragEnd: async (coords) => {
-      setDropoffCoords(coords);
+      if (!interactivePins) return;
+      setLocalDropoff(coords);
       onDropoffChange?.(coords);
 
       const address = await reverseGeocodeLocation(coords);
@@ -144,25 +154,46 @@ export const MapComponent: React.FC<MapProps> = ({
 
   useEffect(() => {
     if (externalPickup) {
-      setPickupCoords(externalPickup);
       setPickupMarker(externalPickup);
+    } else if (!interactivePins) {
+      clearPickupMarker();
     }
-  }, [externalPickup, setPickupMarker]);
+  }, [externalPickup, interactivePins, setPickupMarker, clearPickupMarker]);
 
   useEffect(() => {
     if (externalDropoff) {
-      setDropoffCoords(externalDropoff);
       setDropoffMarker(externalDropoff);
+    } else if (externalDropoff === null && !interactivePins) {
+      clearRouteFromMap();
     }
-  }, [externalDropoff, setDropoffMarker]);
+  }, [externalDropoff, interactivePins, setDropoffMarker, clearRouteFromMap]);
 
   useEffect(() => {
-    const p = externalPickup || pickupCoords;
-    const d = externalDropoff !== undefined ? externalDropoff : dropoffCoords;
-    if (p && d) {
-      calculateRoute(p, d);
-    }
-  }, [externalPickup, externalDropoff, pickupCoords, dropoffCoords, calculateRoute]);
+    const p = interactivePins ? externalPickup || localPickup || initialCenter : externalPickup;
+    const d = externalDropoff !== undefined ? externalDropoff : localDropoff ?? null;
+    if (!p || !d) return;
+
+    let cancelled = false;
+    getOSRMRoute(p, d).then((route) => {
+      if (!cancelled && route && route.coordinates) {
+        setRouteInfo(route);
+        drawRoutePolyline(route.coordinates);
+        onRouteChange?.(route);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    interactivePins,
+    externalPickup,
+    externalDropoff,
+    localPickup,
+    localDropoff,
+    initialCenter,
+    drawRoutePolyline,
+    onRouteChange,
+  ]);
 
   useEffect(() => {
     if (!isApproachPhase) {
@@ -176,10 +207,10 @@ export const MapComponent: React.FC<MapProps> = ({
     const origin =
       driverInfo.lat !== undefined && driverInfo.lng !== undefined
         ? { lat: driverInfo.lat, lng: driverInfo.lng }
-        : rawLive
-        ? { lat: rawLive.lat, lng: rawLive.lng }
+        : activeLiveCoords
+        ? { lat: activeLiveCoords.lat, lng: activeLiveCoords.lng }
         : null;
-    const targetPickup = externalPickup || pickupCoords;
+    const targetPickup = externalPickup || localPickup || initialCenter;
 
     if (!origin || !targetPickup) return;
     if (
@@ -203,9 +234,9 @@ export const MapComponent: React.FC<MapProps> = ({
     driverInfo.lat,
     driverInfo.lng,
     externalPickup,
-    pickupCoords,
-    rawLive?.lat,
-    rawLive?.lng,
+    localPickup,
+    initialCenter,
+    activeLiveCoords,
     drawApproachPolyline,
   ]);
 
@@ -217,7 +248,7 @@ export const MapComponent: React.FC<MapProps> = ({
 
   const handleClearRoute = () => {
     clearRouteFromMap();
-    setDropoffCoords(null);
+    setLocalDropoff(null);
     setDropoffAddress("");
     setRouteInfo(null);
     onRouteChange?.(null);
@@ -237,7 +268,7 @@ export const MapComponent: React.FC<MapProps> = ({
       const targetPickup = await searchLocation(pickupQuery);
       if (targetPickup) {
         pCoords = targetPickup;
-        setPickupCoords(targetPickup);
+        setLocalPickup(targetPickup);
         setPickupMarker(targetPickup);
         setResolvedPickupAddress(pickupQuery);
         onPickupChange?.(targetPickup);
@@ -249,7 +280,7 @@ export const MapComponent: React.FC<MapProps> = ({
       const targetDropoff = await searchLocation(dropoffQuery);
       if (targetDropoff) {
         dCoords = targetDropoff;
-        setDropoffCoords(targetDropoff);
+        setLocalDropoff(targetDropoff);
         setDropoffMarker(targetDropoff);
         onDropoffChange?.(targetDropoff);
       }
@@ -272,9 +303,15 @@ export const MapComponent: React.FC<MapProps> = ({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         };
-        setPickupCoords(coords);
-        setPickupMarker(coords);
         recenterMap(coords);
+        onRecenterLocation?.(coords);
+
+        if (!interactivePins) {
+          return;
+        }
+
+        setLocalPickup(coords);
+        setPickupMarker(coords);
         onPickupChange?.(coords);
 
         const address = await reverseGeocodeLocation(coords);

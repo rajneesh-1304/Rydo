@@ -9,16 +9,33 @@ export class UserSaveHandler {
   public async handle(command: RegisterUserCommand) {
     const { user } = command;
 
-    const userExists = await this.userRepository.findUserByEmail(user.email);
+    let userExists = await this.userRepository.findUserByEmail(user.email);
+    if (!userExists && user.firebase_uid) {
+      userExists = await this.userRepository.findByFirebaseUid(
+        user.firebase_uid,
+      );
+    }
+
     if (userExists) {
-      // Upsert: Update existing user record with latest profile info
       userExists.first_name = user.first_name || userExists.first_name;
       userExists.last_name = user.last_name || userExists.last_name;
-      if (user.phone) userExists.phone = user.phone;
+      if (user.phone && user.phone !== userExists.phone) {
+        const phoneExists = await this.userRepository.existsByPhone(user.phone);
+        if (!phoneExists) {
+          userExists.phone = user.phone;
+        }
+      }
       if (user.gender) userExists.gender = user.gender;
       if (user.dob) userExists.dob = user.dob;
       if (user.image) userExists.image = user.image;
-      if (user.firebase_uid) userExists.firebase_uid = user.firebase_uid;
+      if (user.firebase_uid && user.firebase_uid !== userExists.firebase_uid) {
+        const uidOwner = await this.userRepository.findByFirebaseUid(
+          user.firebase_uid,
+        );
+        if (!uidOwner || uidOwner.id === userExists.id) {
+          userExists.firebase_uid = user.firebase_uid;
+        }
+      }
       if (user.role) userExists.role = user.role;
       return await this.userRepository.save(userExists);
     }

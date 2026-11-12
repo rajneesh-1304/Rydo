@@ -1,6 +1,16 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { Coordinates, NearbyCab } from "@/components/dashboard/map/types";
 import { socketService } from "@/services/socketService";
+import { getErrorMessage } from "@/lib/errors";
+
+interface RawNearbyDriver {
+  id?: string | number;
+  driverId?: string | number;
+  lat: number | string;
+  lng: number | string;
+  type?: string;
+  eta?: string;
+}
 
 export interface DriverLiveLocation {
   lat: number;
@@ -10,8 +20,16 @@ export interface DriverLiveLocation {
   timestamp: number;
 }
 
+export type GpsPermissionStatus =
+  | "idle"
+  | "requesting"
+  | "granted"
+  | "denied"
+  | "unavailable";
+
 export interface LocationState {
   driverLiveLocation: DriverLiveLocation;
+  driverGpsStatus: GpsPermissionStatus;
   nearbyDrivers: NearbyCab[];
   isLoadingDrivers: boolean;
   routeProgressRatio: number;
@@ -20,7 +38,7 @@ export interface LocationState {
 
 const DEFAULT_CENTER: Coordinates = { lat: 30.7333, lng: 76.7794 };
 const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5001";
+  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8080";
 
 export const fetchNearbyDriversThunk = createAsyncThunk(
   "location/fetchNearbyDrivers",
@@ -45,10 +63,10 @@ export const fetchNearbyDriversThunk = createAsyncThunk(
       }
 
       const json = await res.json();
-      const list = json?.data || [];
+      const list = (json?.data || []) as RawNearbyDriver[];
 
       return list.map(
-        (d: any, idx: number): NearbyCab => ({
+        (d, idx): NearbyCab => ({
           id: d.id || d.driverId || idx + 1,
           lat: Number(d.lat),
           lng: Number(d.lng),
@@ -56,8 +74,10 @@ export const fetchNearbyDriversThunk = createAsyncThunk(
           eta: d.eta || "3 min",
         })
       );
-    } catch (err: any) {
-      return rejectWithValue(err.message || "Failed to fetch nearby drivers");
+    } catch (err: unknown) {
+      return rejectWithValue(
+        getErrorMessage(err, "Failed to fetch nearby drivers")
+      );
     }
   }
 );
@@ -93,7 +113,7 @@ export const updateDriverLiveLocationThunk = createAsyncThunk(
         current_latitude: String(payload.lat),
         current_longitude: String(payload.lng),
       }),
-    }).catch(() => {});
+    }).catch(() => { });
 
     return payload;
   }
@@ -107,6 +127,7 @@ const initialState: LocationState = {
     speed: 0,
     timestamp: Date.now(),
   },
+  driverGpsStatus: "idle",
   nearbyDrivers: [],
   isLoadingDrivers: false,
   routeProgressRatio: 0,
@@ -126,6 +147,9 @@ export const locationSlice = createSlice({
         ...action.payload,
         timestamp: Date.now(),
       };
+    },
+    setDriverGpsStatus: (state, action: PayloadAction<GpsPermissionStatus>) => {
+      state.driverGpsStatus = action.payload;
     },
     setNearbyDrivers: (state, action: PayloadAction<NearbyCab[]>) => {
       state.nearbyDrivers = action.payload;
@@ -153,6 +177,7 @@ export const locationSlice = createSlice({
 
 export const {
   setDriverLiveLocation,
+  setDriverGpsStatus,
   setNearbyDrivers,
   setRouteProgressRatio,
 } = locationSlice.actions;

@@ -14,9 +14,21 @@ export const SplashScreen: React.FC = () => {
   const [dragProgress, setDragProgress] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
+  const [trackWidth, setTrackWidth] = useState(360);
 
   const trackRef = useRef<HTMLDivElement>(null);
   const wasDraggedRef = useRef(false);
+
+  useEffect(() => {
+    const updateWidth = () => {
+      if (trackRef.current) {
+        setTrackWidth(trackRef.current.offsetWidth);
+      }
+    };
+    updateWidth();
+    window.addEventListener("resize", updateWidth);
+    return () => window.removeEventListener("resize", updateWidth);
+  }, []);
 
   const triggerComplete = useCallback(() => {
     setIsCompleted(true);
@@ -83,13 +95,11 @@ export const SplashScreen: React.FC = () => {
     setDragProgress(initialProgress);
   };
 
-  // Simple click / tap fallback
   const handleClick = () => {
     if (isCompleted || wasDraggedRef.current) return;
     triggerComplete();
   };
 
-  const trackWidth = trackRef.current ? trackRef.current.offsetWidth : 360;
   const knobSize = 54;
   const maxTravel = Math.max(0, trackWidth - knobSize - 10);
   const thumbOffset = Math.round(dragProgress * maxTravel);

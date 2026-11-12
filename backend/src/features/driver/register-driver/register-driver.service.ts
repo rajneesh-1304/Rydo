@@ -18,6 +18,12 @@ export class DriverSaveHandler {
     const { vehicle: vehicleDto, ...driverData } = command.driver;
 
     let user = await this.userRepository.findUserByEmail(driverData.email);
+    if (!user && driverData.firebase_uid) {
+      user = await this.userRepository.findByFirebaseUid(
+        driverData.firebase_uid,
+      );
+    }
+
     if (!user) {
       if (driverData.phone) {
         const phoneExists = await this.userRepository.existsByPhone(
@@ -35,6 +41,25 @@ export class DriverSaveHandler {
       });
     } else {
       user.role = Role.DRIVER;
+      if (driverData.first_name) user.first_name = driverData.first_name;
+      if (driverData.last_name) user.last_name = driverData.last_name;
+      if (driverData.image) user.image = driverData.image;
+      if (driverData.phone && driverData.phone !== user.phone) {
+        const phoneExists = await this.userRepository.existsByPhone(
+          driverData.phone,
+        );
+        if (!phoneExists) {
+          user.phone = driverData.phone;
+        }
+      }
+      if (driverData.firebase_uid && driverData.firebase_uid !== user.firebase_uid) {
+        const uidOwner = await this.userRepository.findByFirebaseUid(
+          driverData.firebase_uid,
+        );
+        if (!uidOwner || uidOwner.id === user.id) {
+          user.firebase_uid = driverData.firebase_uid;
+        }
+      }
       await this.userRepository.save(user);
     }
 
@@ -50,12 +75,12 @@ export class DriverSaveHandler {
         status: driverData.status || Status.ACTIVE,
         is_online: true,
         rating: 4.85,
-        total_rides: 120,
+        total_rides: 0,
         current_latitude: '30.7333',
         current_longitude: '76.7794',
       });
       driver = await this.driverRepository.save(driver);
-    } else {
+    } else if (!driver.is_online) {
       driver.is_online = true;
       await this.driverRepository.save(driver);
     }
@@ -73,6 +98,26 @@ export class DriverSaveHandler {
           if (plateExists) {
             throw new ConflictException(
               'Vehicle plate number is already registered',
+            );
+          }
+        }
+        if (vehicleDto.license_number) {
+          const licenseExists = await this.vehicleRepository.findOne({
+            where: { license_number: vehicleDto.license_number },
+          });
+          if (licenseExists) {
+            throw new ConflictException(
+              'Driving license number is already registered',
+            );
+          }
+        }
+        if (vehicleDto.insurance_number) {
+          const insuranceExists = await this.vehicleRepository.findOne({
+            where: { insurance_number: vehicleDto.insurance_number },
+          });
+          if (insuranceExists) {
+            throw new ConflictException(
+              'Insurance policy number is already registered',
             );
           }
         }

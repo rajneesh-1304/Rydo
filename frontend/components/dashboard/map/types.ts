@@ -32,6 +32,7 @@ export interface MapProps {
   height?: string | number;
   showSearchOverlay?: boolean;
   showControls?: boolean;
+  interactivePins?: boolean;
   nearbyCabs?: NearbyCab[];
   pickupCoords?: Coordinates;
   dropoffCoords?: Coordinates | null;
@@ -39,6 +40,7 @@ export interface MapProps {
   onPickupChange?: (coords: Coordinates) => void;
   onDropoffChange?: (coords: Coordinates | null) => void;
   onRouteChange?: (route: RouteInfo | null) => void;
+  onRecenterLocation?: (coords: Coordinates) => void;
   drawRouteDirectly?: [number, number][] | null;
   liveDriverCoords?: LiveDriverCoords | null;
 }

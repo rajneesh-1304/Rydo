@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Box,
   Typography,
@@ -23,14 +23,21 @@ import {
 import { UserModal } from "../modals/UserModal";
 import { DriverModal } from "../modals/DriverModal";
 import styles from "./body.module.scss";
-import { signInWithPopup } from "firebase/auth";
-import { auth, provider } from "@/config/firebase";
+import {
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  User as FirebaseUser,
+} from "firebase/auth";
+import { getFirebaseAuth, provider } from "@/config/firebase";
 import { useAppDispatch } from "@/store/hooks";
 import {
   loginUserThunk,
   updateRiderProfile,
   updateDriverProfile,
+  VehicleDetails,
 } from "@/store/slices/userSlice";
+import { getErrorMessage } from "@/lib/errors";
 
 type Props = {
   role: AuthRole;
@@ -53,6 +60,20 @@ const getDefaultProfile = (isCaptain: boolean): GoogleProfile => ({
   google_id: isCaptain ? "d-amit-124" : "u-rajneesh-38",
 });
 
+const PENDING_ROLE_KEY = "taxii_pending_auth_role";
+
+const getFirebaseErrorCode = (err: unknown): string => {
+  if (
+    err &&
+    typeof err === "object" &&
+    "code" in err &&
+    typeof (err as { code?: unknown }).code === "string"
+  ) {
+    return (err as { code: string }).code;
+  }
+  return "";
+};
+
 const inferCabType = (model?: string) => {
   if (!model) return "Sedan";
   if (model.includes("Auto")) return "Auto";
@@ -73,55 +94,74 @@ const HeaderBody: React.FC<Props> = ({ role, setRole }) => {
   >("none");
   const [savedDriverPersonal, setSavedDriverPersonal] =
     useState<DriverPersonalFormData | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [googleUser, setGoogleUser] = useState<GoogleProfile>(() =>
-    getDefaultProfile(isCaptain)
+  const [authErrorState, setAuthErrorState] = useState<{
+    role: AuthRole;
+    message: string;
+  } | null>(null);
+  const [customGoogleUser, setCustomGoogleUser] = useState<{
+    role: AuthRole;
+    profile: GoogleProfile;
+  } | null>(null);
+
+  const authError = authErrorState?.role === role ? authErrorState.message : null;
+  const setAuthError = useCallback(
+    (message: string | null) => {
+      setAuthErrorState(message ? { role, message } : null);
+    },
+    [role]
   );
 
-  useEffect(() => {
-    setGoogleUser(getDefaultProfile(isCaptain));
-  }, [isCaptain]);
+  const googleUser =
+    customGoogleUser?.role === role
+      ? customGoogleUser.profile
+      : getDefaultProfile(isCaptain);
 
-  const authenticateWithBff = async (payload: {
-    email: string;
-    first_name: string;
-    last_name: string;
-    phone?: string;
-    gender?: string;
-    dob?: string;
-    image?: string;
-    firebase_uid: string;
-    role: "rider" | "driver";
-    vehicle?: any;
-  }) => {
-    await dispatch(loginUserThunk(payload)).unwrap();
-    setActiveModal("none");
-    router.push("/dashboard");
-  };
+  const authenticateWithBff = useCallback(
+    async (payload: {
+      email: string;
+      first_name: string;
+      last_name: string;
+      phone?: string;
+      gender?: string;
+      dob?: string;
+      image?: string;
+      firebase_uid: string;
+      role: "rider" | "driver";
+      vehicle?: VehicleDetails;
+    }) => {
+      await dispatch(loginUserThunk(payload)).unwrap();
+      setActiveModal("none");
+      router.push("/dashboard");
+    },
+    [dispatch, router]
+  );
 
-  const handleGoogleSignInClick = async () => {
-    setIsAuthenticating(true);
-    setAuthError(null);
-
-    try {
-      const result = await signInWithPopup(auth, provider);
-      const user = result.user;
-      const firstName =
-        user.displayName?.split(" ")[0] || (isCaptain ? "Amit" : "Rajneesh");
-      const lastName =
-        user.displayName?.split(" ").slice(1).join(" ") ||
-        (isCaptain ? "Kumar" : "Sharma");
+  const completeFirebaseSignIn = useCallback(
+    async (
+      user: FirebaseUser,
+      overrideRole?: "rider" | "driver",
+      targetPortal?: AuthRole
+    ) => {
+      const resolvedRole = overrideRole || (isCaptain ? "driver" : "rider");
+      const captainTarget = resolvedRole === "driver";
+      const portal: AuthRole =
+        targetPortal || (captainTarget ? "captain" : "user");
+      const parts = (user.displayName || "").trim().split(/\s+/);
+      const firstName = parts[0] || (captainTarget ? "Amit" : "Rajneesh");
+      const lastName = parts.slice(1).join(" ") || "Kumar";
       const email =
-        user.email ||
-        (isCaptain ? "captain.amit@taxii.in" : "rider.rajneesh@taxii.in");
+        user.email || (captainTarget ? "amit.kumar@taxii.in" : "rajneesh@taxii.in");
       const avatar = user.photoURL || "/amit-driver.jpg";
 
-      setGoogleUser({
-        email,
-        first_name: firstName,
-        last_name: lastName,
-        avatar,
-        google_id: user.uid,
+      setCustomGoogleUser({
+        role: portal,
+        profile: {
+          email,
+          first_name: firstName,
+          last_name: lastName,
+          avatar,
+          google_id: user.uid,
+        },
       });
 
       await authenticateWithBff({
@@ -130,14 +170,76 @@ const HeaderBody: React.FC<Props> = ({ role, setRole }) => {
         last_name: lastName,
         image: avatar,
         firebase_uid: user.uid,
-        role: isCaptain ? "driver" : "rider",
+        role: resolvedRole,
       });
-    } catch {
-      setAuthError(
-        `Google sign-in unavailable. Click 'Instant Login as ${
-          isCaptain ? "Captain" : "Rider"
-        }' below to continue.`
-      );
+    },
+    [isCaptain, authenticateWithBff]
+  );
+
+  useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_FIREBASE_API_KEY) return;
+    let active = true;
+    const auth = getFirebaseAuth();
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!active || !result?.user) return;
+        const pendingPortal = sessionStorage.getItem(PENDING_ROLE_KEY) as AuthRole | null;
+        sessionStorage.removeItem(PENDING_ROLE_KEY);
+        if (pendingPortal === "captain" || pendingPortal === "user") {
+          setRole(pendingPortal);
+        }
+        const resolvedRole = pendingPortal === "captain" ? "driver" : "rider";
+        setIsAuthenticating(true);
+        await completeFirebaseSignIn(
+          result.user,
+          resolvedRole,
+          pendingPortal || "user"
+        );
+      })
+      .catch((err: unknown) => {
+        sessionStorage.removeItem(PENDING_ROLE_KEY);
+        if (!active) return;
+        setAuthError(getErrorMessage(err, "Google sign-in redirect failed."));
+        setIsAuthenticating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [completeFirebaseSignIn, setRole, setAuthError]);
+
+  const handleGoogleSignInClick = async () => {
+    setIsAuthenticating(true);
+    setAuthError(null);
+    const auth = getFirebaseAuth();
+
+    try {
+      const result = await signInWithPopup(auth, provider);
+      await completeFirebaseSignIn(result.user);
+    } catch (err: unknown) {
+      const code = getFirebaseErrorCode(err);
+      if (
+        code === "auth/popup-blocked" ||
+        code === "auth/operation-not-supported-in-this-environment"
+      ) {
+        try {
+          sessionStorage.setItem(PENDING_ROLE_KEY, role);
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr: unknown) {
+          sessionStorage.removeItem(PENDING_ROLE_KEY);
+          setAuthError(
+            getErrorMessage(redirectErr, "Google redirect sign-in failed.")
+          );
+        }
+      } else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        setAuthError("Google sign-in popup was closed before completing.");
+      } else if (code === "auth/unauthorized-domain") {
+        setAuthError(
+          `Domain '${window.location.hostname}' is not authorized in Firebase Authentication settings.`
+        );
+      } else {
+        setAuthError(getErrorMessage(err, "Google sign-in failed."));
+      }
       setIsAuthenticating(false);
     }
   };
@@ -155,8 +257,8 @@ const HeaderBody: React.FC<Props> = ({ role, setRole }) => {
         firebase_uid: googleUser.google_id,
         role: isCaptain ? "driver" : "rider",
       });
-    } catch (err: any) {
-      setAuthError(err.message || "Failed to log in");
+    } catch (err: unknown) {
+      setAuthError(getErrorMessage(err, "Failed to log in"));
       setIsAuthenticating(false);
     }
   };
@@ -188,8 +290,8 @@ const HeaderBody: React.FC<Props> = ({ role, setRole }) => {
         role: "rider",
         firebase_uid: googleUser.google_id,
       });
-    } catch (err: any) {
-      setAuthError(err.message || "Failed to save rider profile");
+    } catch (err: unknown) {
+      setAuthError(getErrorMessage(err, "Failed to save rider profile"));
       setIsAuthenticating(false);
     }
   };
@@ -205,19 +307,21 @@ const HeaderBody: React.FC<Props> = ({ role, setRole }) => {
 
     setIsAuthenticating(true);
     try {
-      updateDriverProfile({
-        name: `${personal.first_name} ${personal.last_name}`,
-        first_name: personal.first_name,
-        last_name: personal.last_name,
-        phone: personal.phone,
-        gender: personal.gender,
-        dob: personal.dob,
-        avatar: personal.image || googleUser.avatar,
-        email: googleUser.email,
-        vehicleDetails: `${vehicleData.model} (${vehicleData.color})`,
-        vehiclePlate: vehicleData.plate_number,
-        licenseNumber: vehicleData.license_number,
-      });
+      dispatch(
+        updateDriverProfile({
+          name: `${personal.first_name} ${personal.last_name}`,
+          first_name: personal.first_name,
+          last_name: personal.last_name,
+          phone: personal.phone,
+          gender: personal.gender,
+          dob: personal.dob,
+          avatar: personal.image || googleUser.avatar,
+          email: googleUser.email,
+          vehicleDetails: `${vehicleData.model} (${vehicleData.color})`,
+          vehiclePlate: vehicleData.plate_number,
+          licenseNumber: vehicleData.license_number,
+        })
+      );
 
       await authenticateWithBff({
         email: googleUser.email,
@@ -241,8 +345,8 @@ const HeaderBody: React.FC<Props> = ({ role, setRole }) => {
           cab_type: inferCabType(vehicleData.model),
         },
       });
-    } catch (err: any) {
-      setAuthError(err.message || "Failed to save driver profile");
+    } catch (err: unknown) {
+      setAuthError(getErrorMessage(err, "Failed to save driver profile"));
       setIsAuthenticating(false);
     }
   };
@@ -317,7 +421,7 @@ const HeaderBody: React.FC<Props> = ({ role, setRole }) => {
           </Box>
 
           {authError && (
-            <Alert severity="info" sx={{ mb: 2, fontSize: "13px" }}>
+            <Alert severity="error" sx={{ mb: 2, fontSize: "13px" }}>
               {authError}
             </Alert>
           )}

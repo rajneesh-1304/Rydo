@@ -20,7 +20,6 @@ import styles from "./RiderExperience.module.scss";
 export const RiderExperience: React.FC = () => {
   const {
     riderStep,
-    setRiderStep,
     setPickupLocation,
     setDropoffLocation,
     setRidesSearched,
@@ -97,10 +96,11 @@ export const RiderExperience: React.FC = () => {
             zoom={14}
             showSearchOverlay={false}
             showControls={true}
+            interactivePins={riderStep === "booking"}
             nearbyCabs={nearbyDrivers}
             pickupCoords={pickupCoords}
             dropoffCoords={dropoffCoords}
-            onMapClickCoords={handleMapClick}
+            onMapClickCoords={riderStep === "booking" ? handleMapClick : undefined}
           />
         </Box>
       </Box>

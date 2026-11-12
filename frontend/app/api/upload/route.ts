@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import { getErrorMessage } from "@/lib/errors";
 
 export async function POST(req: NextRequest) {
   try {
     const contentType = req.headers.get("content-type") || "";
 
     let fileBuffer: Buffer | null = null;
-    let fileName = "upload.jpg";
     let mimeType = "image/jpeg";
 
     if (contentType.includes("multipart/form-data")) {
@@ -20,7 +20,6 @@ export async function POST(req: NextRequest) {
       }
       const arrayBuffer = await file.arrayBuffer();
       fileBuffer = Buffer.from(arrayBuffer);
-      fileName = file.name || "upload.jpg";
       mimeType = file.type || "image/jpeg";
     } else {
       const body = await req.json();
@@ -44,7 +43,6 @@ export async function POST(req: NextRequest) {
     const apiKey = process.env.CLOUDINARY_API_KEY;
     const apiSecret = process.env.CLOUDINARY_API_SECRET;
 
-    // If Cloudinary credentials are provided, perform real signed upload to Cloudinary
     if (cloudName && apiKey && apiSecret) {
       const timestamp = Math.floor(Date.now() / 1000);
       const folder = "taxii_fleet";
@@ -92,7 +90,6 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Fallback: If credentials are not set yet, return local data URI with friendly notice
     const fallbackDataUri = `data:${mimeType};base64,${fileBuffer.toString("base64")}`;
     return NextResponse.json({
       success: true,
@@ -101,9 +98,9 @@ export async function POST(req: NextRequest) {
       message:
         "Image processed successfully. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET to frontend/.env.local for Cloudinary hosting.",
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { success: false, message: err?.message || "Internal server error" },
+      { success: false, message: getErrorMessage(err, "Internal server error") },
       { status: 500 }
     );
   }

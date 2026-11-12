@@ -1,14 +1,17 @@
 import { Coordinates } from "../types";
 
 export interface LocationSuggestion {
-    displayName: string;
-    secondaryText?: string;
-    coords: Coordinates;
+  displayName: string;
+  secondaryText?: string;
+  coords: Coordinates;
 }
 
-/**
- * Service to search locations using OpenStreetMap Nominatim API (100% Free)
- */
+interface NominatimItem {
+  lat: string;
+  lon: string;
+  display_name?: string;
+}
+
 export const searchLocation = async (query: string): Promise<Coordinates | null> => {
     if (!query || query.trim().length < 3) return null;
 
@@ -32,47 +35,41 @@ export const searchLocation = async (query: string): Promise<Coordinates | null>
     }
 };
 
-/**
- * Search autocomplete suggestions for live place search
- */
 export const searchLocationSuggestions = async (
-    query: string
+  query: string
 ): Promise<LocationSuggestion[]> => {
-    if (!query || query.trim().length < 2) return [];
+  if (!query || query.trim().length < 2) return [];
 
-    try {
-        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-            query
-        )}&limit=5&addressdetails=1`;
-        const res = await fetch(url, { headers: { "Accept-Language": "en" } });
-        const data = await res.json();
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
+      query
+    )}&limit=5&addressdetails=1`;
+    const res = await fetch(url, { headers: { "Accept-Language": "en" } });
+    const data = (await res.json()) as unknown;
 
-        if (Array.isArray(data)) {
-            return data.map((item: any) => {
-                const parts = (item.display_name || "").split(",");
-                const main = parts[0]?.trim() || query;
-                const secondary = parts.slice(1, 3).join(",").trim();
+    if (Array.isArray(data)) {
+      return (data as NominatimItem[]).map((item) => {
+        const parts = (item.display_name || "").split(",");
+        const main = parts[0]?.trim() || query;
+        const secondary = parts.slice(1, 3).join(",").trim();
 
-                return {
-                    displayName: main,
-                    secondaryText: secondary || undefined,
-                    coords: {
-                        lat: parseFloat(item.lat),
-                        lng: parseFloat(item.lon),
-                    },
-                };
-            });
-        }
-        return [];
-    } catch (err) {
-        console.warn("Location suggestions error:", err);
-        return [];
+        return {
+          displayName: main,
+          secondaryText: secondary || undefined,
+          coords: {
+            lat: parseFloat(item.lat),
+            lng: parseFloat(item.lon),
+          },
+        };
+      });
     }
+    return [];
+  } catch (err) {
+    console.warn("Location suggestions error:", err);
+    return [];
+  }
 };
 
-/**
- * Reverse geocode coordinates into a human-readable street/area address
- */
 export const reverseGeocodeLocation = async (coords: Coordinates): Promise<string | null> => {
     try {
         const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}`;

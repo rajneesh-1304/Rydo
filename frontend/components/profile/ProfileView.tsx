@@ -23,6 +23,7 @@ import {
 import { useTaxii, BookingItem } from "@/context/TaxiiContext";
 import { useAppDispatch } from "@/store/hooks";
 import { logoutUserThunk } from "@/store/slices/userSlice";
+import { toggleDriverOnlineThunk } from "@/store/slices/driverSlice";
 import styles from "./ProfileView.module.scss";
 
 export const ProfileView: React.FC = () => {
@@ -74,6 +75,14 @@ export const ProfileView: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    if (isDriver && driverProfile.uuid) {
+      await dispatch(
+        toggleDriverOnlineThunk({
+          driverId: driverProfile.uuid,
+          isOnline: false,
+        })
+      );
+    }
     await dispatch(logoutUserThunk());
     router.push("/login");
   };

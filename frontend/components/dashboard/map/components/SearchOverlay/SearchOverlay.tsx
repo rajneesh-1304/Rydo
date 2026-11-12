@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import {
     Box,
     Button,
@@ -15,10 +15,8 @@ import ClearIcon from "@mui/icons-material/Clear";
 import SearchIcon from "@mui/icons-material/Search";
 import MyLocationIcon from "@mui/icons-material/MyLocation";
 import LocationOnIcon from "@mui/icons-material/LocationOn";
-import {
-    searchLocationSuggestions,
-    LocationSuggestion,
-} from "../../services/geocodingService";
+import { LocationSuggestion } from "../../services/geocodingService";
+import { useAddressSuggestions } from "@/hooks/useAddressSuggestions";
 
 interface SearchOverlayProps {
     pickupAddress: string;
@@ -45,72 +43,51 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
 }) => {
     const isReady = pickupAddress.trim().length > 0 && dropoffAddress.trim().length > 0;
 
-    const [pickupSuggestions, setPickupSuggestions] = useState<LocationSuggestion[]>([]);
-    const [dropoffSuggestions, setDropoffSuggestions] = useState<LocationSuggestion[]>([]);
+    const {
+      suggestions: pickupSuggestions,
+      clearSuggestions: clearPickupSuggestions,
+    } = useAddressSuggestions(pickupAddress);
+    const {
+      suggestions: dropoffSuggestions,
+      clearSuggestions: clearDropoffSuggestions,
+    } = useAddressSuggestions(dropoffAddress);
     const overlayRef = useRef<HTMLDivElement>(null);
 
-    // Debounced search for pickup
-    useEffect(() => {
-        if (!pickupAddress || pickupAddress.trim().length < 3) {
-            setPickupSuggestions([]);
-            return;
-        }
-        const timer = setTimeout(async () => {
-            const results = await searchLocationSuggestions(pickupAddress);
-            setPickupSuggestions(results);
-        }, 350);
-        return () => clearTimeout(timer);
-    }, [pickupAddress]);
-
-    // Debounced search for dropoff
-    useEffect(() => {
-        if (!dropoffAddress || dropoffAddress.trim().length < 3) {
-            setDropoffSuggestions([]);
-            return;
-        }
-        const timer = setTimeout(async () => {
-            const results = await searchLocationSuggestions(dropoffAddress);
-            setDropoffSuggestions(results);
-        }, 350);
-        return () => clearTimeout(timer);
-    }, [dropoffAddress]);
-
-    // Close on outside click
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
             if (overlayRef.current && !overlayRef.current.contains(e.target as Node)) {
-                setPickupSuggestions([]);
-                setDropoffSuggestions([]);
+                clearPickupSuggestions();
+                clearDropoffSuggestions();
             }
         };
         document.addEventListener("mousedown", handleClickOutside);
         return () => document.removeEventListener("mousedown", handleClickOutside);
-    }, []);
+    }, [clearPickupSuggestions, clearDropoffSuggestions]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!isReady) return;
-        setPickupSuggestions([]);
-        setDropoffSuggestions([]);
+        clearPickupSuggestions();
+        clearDropoffSuggestions();
         onFindCabs(pickupAddress.trim(), dropoffAddress.trim());
     };
 
     const handleClearDropoff = () => {
         setDropoffAddress("");
-        setDropoffSuggestions([]);
+        clearDropoffSuggestions();
         onClearRoute();
     };
 
     const handleSelectPickupSuggestion = (s: LocationSuggestion) => {
         const full = s.displayName + (s.secondaryText ? `, ${s.secondaryText}` : "");
         setPickupAddress(full);
-        setPickupSuggestions([]);
+        clearPickupSuggestions();
     };
 
     const handleSelectDropoffSuggestion = (s: LocationSuggestion) => {
         const full = s.displayName + (s.secondaryText ? `, ${s.secondaryText}` : "");
         setDropoffAddress(full);
-        setDropoffSuggestions([]);
+        clearDropoffSuggestions();
     };
 
     return (
@@ -155,7 +132,7 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
                                                 aria-label="Clear pickup"
                                                 onClick={() => {
                                                     setPickupAddress("");
-                                                    setPickupSuggestions([]);
+                                                    clearPickupSuggestions();
                                                 }}
                                             >
                                                 <ClearIcon fontSize="small" />

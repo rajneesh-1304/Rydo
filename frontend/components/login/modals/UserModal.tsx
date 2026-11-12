@@ -11,6 +11,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { userOnboardingSchema, UserOnboardingFormData } from "../body/body.schema";
 import { uploadImage } from "@/services/uploadService";
+import { getErrorMessage } from "@/lib/errors";
 import styles from "./modals.module.scss";
 
 type UserModalProps = {
@@ -73,8 +74,8 @@ export const UserModal: React.FC<UserModalProps> = ({
             : "Photo loaded successfully"
         );
       }
-    } catch (err: any) {
-      setUploadStatus("Upload failed: " + (err.message || "error"));
+    } catch (err: unknown) {
+      setUploadStatus("Upload failed: " + getErrorMessage(err, "error"));
     } finally {
       setIsUploading(false);
     }

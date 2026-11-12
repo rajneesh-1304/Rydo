@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import type * as Leaflet from "leaflet";
 import { Coordinates, LiveDriverCoords, NearbyCab } from "../types";
 import { loadLeaflet } from "../services/leafletLoader";
 import { createCarIcon, createPinIcon } from "../services/markerIcons";
@@ -6,6 +7,7 @@ import { createCarIcon, createPinIcon } from "../services/markerIcons";
 interface UseLeafletMapOptions {
   initialCenter: Coordinates;
   zoom: number;
+  interactivePins?: boolean;
   nearbyCabs?: NearbyCab[];
   liveDriverCoords?: LiveDriverCoords | null;
   onMapClick?: (coords: Coordinates) => void;
@@ -26,6 +28,7 @@ const buildLiveDriverHtml = (heading: number = 0) => `
 export const useLeafletMap = ({
   initialCenter,
   zoom,
+  interactivePins = true,
   nearbyCabs = [],
   liveDriverCoords,
   onMapClick,
@@ -33,31 +36,38 @@ export const useLeafletMap = ({
   onDropoffDragEnd,
 }: UseLeafletMapOptions) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<any>(null);
-  const pickupMarkerRef = useRef<any>(null);
-  const dropoffMarkerRef = useRef<any>(null);
-  const driverLiveMarkerRef = useRef<any>(null);
-  const routePolylineRef = useRef<any>(null);
-  const approachPolylineRef = useRef<any>(null);
-  const cabsLayerRef = useRef<any>(null);
+  const mapRef = useRef<Leaflet.Map | null>(null);
+  const pickupMarkerRef = useRef<Leaflet.Marker | null>(null);
+  const dropoffMarkerRef = useRef<Leaflet.Marker | null>(null);
+  const driverLiveMarkerRef = useRef<Leaflet.Marker | null>(null);
+  const routePolylineRef = useRef<Leaflet.Polyline | null>(null);
+  const approachPolylineRef = useRef<Leaflet.Polyline | null>(null);
+  const cabsLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const lastDriverLatLngRef = useRef<Coordinates | null>(null);
   const lastRouteKeyRef = useRef<string>("");
 
+  const initialCenterRef = useRef(initialCenter);
+  const zoomRef = useRef(zoom);
+  const nearbyCabsRef = useRef(nearbyCabs);
   const onMapClickRef = useRef(onMapClick);
-  onMapClickRef.current = onMapClick;
-
   const onPickupDragEndRef = useRef(onPickupDragEnd);
-  onPickupDragEndRef.current = onPickupDragEnd;
-
   const onDropoffDragEndRef = useRef(onDropoffDragEnd);
-  onDropoffDragEndRef.current = onDropoffDragEnd;
+  const interactivePinsRef = useRef(interactivePins);
 
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    onMapClickRef.current = onMapClick;
+    onPickupDragEndRef.current = onPickupDragEnd;
+    onDropoffDragEndRef.current = onDropoffDragEnd;
+    interactivePinsRef.current = interactivePins;
+    nearbyCabsRef.current = nearbyCabs;
+  }, [onMapClick, onPickupDragEnd, onDropoffDragEnd, interactivePins, nearbyCabs]);
+
+  useEffect(() => {
     let isMounted = true;
-    let resizeTimer: any = null;
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 
     const init = async () => {
       try {
@@ -69,9 +79,10 @@ export const useLeafletMap = ({
           mapRef.current = null;
         }
 
+        const startCenter = initialCenterRef.current;
         const map = L.map(containerRef.current, {
-          center: [initialCenter.lat, initialCenter.lng],
-          zoom: zoom,
+          center: [startCenter.lat, startCenter.lng],
+          zoom: zoomRef.current,
           zoomControl: false,
         });
         mapRef.current = map;
@@ -82,23 +93,26 @@ export const useLeafletMap = ({
           maxZoom: 19,
         }).addTo(map);
 
-        const pickupIcon = createPinIcon(L, "#10b981", "Pickup");
-        const pickupMarker = L.marker([initialCenter.lat, initialCenter.lng], {
-          icon: pickupIcon,
-          draggable: true,
-        }).addTo(map);
-        pickupMarkerRef.current = pickupMarker;
+        if (interactivePinsRef.current) {
+          const pickupIcon = createPinIcon(L, "#10b981", "Pickup");
+          const pickupMarker = L.marker([startCenter.lat, startCenter.lng], {
+            icon: pickupIcon,
+            draggable: true,
+          }).addTo(map);
+          pickupMarkerRef.current = pickupMarker;
 
-        pickupMarker.on("dragend", () => {
-          const pos = pickupMarker.getLatLng();
-          onPickupDragEndRef.current?.({ lat: pos.lat, lng: pos.lng });
-        });
+          pickupMarker.on("dragend", () => {
+            if (!interactivePinsRef.current) return;
+            const pos = pickupMarker.getLatLng();
+            onPickupDragEndRef.current?.({ lat: pos.lat, lng: pos.lng });
+          });
+        }
 
         const cabsLayer = L.layerGroup().addTo(map);
         cabsLayerRef.current = cabsLayer;
 
         const carIcon = createCarIcon(L);
-        nearbyCabs.forEach((cab) => {
+        nearbyCabsRef.current.forEach((cab) => {
           L.marker([cab.lat, cab.lng], { icon: carIcon })
             .bindTooltip(`${cab.type} • ${cab.eta}`, {
               direction: "top",
@@ -107,7 +121,8 @@ export const useLeafletMap = ({
             .addTo(cabsLayer);
         });
 
-        map.on("click", (e: any) => {
+        map.on("click", (e: Leaflet.LeafletMouseEvent) => {
+          if (!interactivePinsRef.current) return;
           onMapClickRef.current?.({ lat: e.latlng.lat, lng: e.latlng.lng });
         });
 
@@ -141,8 +156,9 @@ export const useLeafletMap = ({
   useEffect(() => {
     const updateCabs = async () => {
       if (!mapRef.current || !cabsLayerRef.current) return;
+      const layerGroup = cabsLayerRef.current;
       const L = await loadLeaflet();
-      cabsLayerRef.current.clearLayers();
+      layerGroup.clearLayers();
 
       const carIcon = createCarIcon(L);
       nearbyCabs.forEach((cab) => {
@@ -151,7 +167,7 @@ export const useLeafletMap = ({
             direction: "top",
             offset: [0, -10],
           })
-          .addTo(cabsLayerRef.current);
+          .addTo(layerGroup);
       });
     };
 
@@ -267,12 +283,24 @@ export const useLeafletMap = ({
     return () => {
       cancelled = true;
     };
-  }, [
-    liveDriverCoords?.lat,
-    liveDriverCoords?.lng,
-    liveDriverCoords?.heading,
-    liveDriverCoords?.label,
-  ]);
+  }, [liveDriverCoords]);
+
+  useEffect(() => {
+    if (pickupMarkerRef.current?.dragging) {
+      if (interactivePins) {
+        pickupMarkerRef.current.dragging.enable();
+      } else {
+        pickupMarkerRef.current.dragging.disable();
+      }
+    }
+    if (dropoffMarkerRef.current?.dragging) {
+      if (interactivePins) {
+        dropoffMarkerRef.current.dragging.enable();
+      } else {
+        dropoffMarkerRef.current.dragging.disable();
+      }
+    }
+  }, [interactivePins]);
 
   const setDropoffMarker = useCallback(async (coords: Coordinates) => {
     if (!mapRef.current) return;
@@ -282,10 +310,11 @@ export const useLeafletMap = ({
       const dropoffIcon = createPinIcon(L, "#ef4444", "Drop-off");
       const dropMarker = L.marker([coords.lat, coords.lng], {
         icon: dropoffIcon,
-        draggable: true,
+        draggable: interactivePinsRef.current,
       }).addTo(mapRef.current);
 
       dropMarker.on("dragend", () => {
+        if (!interactivePinsRef.current) return;
         const pos = dropMarker.getLatLng();
         onDropoffDragEndRef.current?.({ lat: pos.lat, lng: pos.lng });
       });
@@ -296,9 +325,32 @@ export const useLeafletMap = ({
     }
   }, []);
 
-  const setPickupMarker = useCallback((coords: Coordinates) => {
-    if (pickupMarkerRef.current) {
+  const setPickupMarker = useCallback(async (coords: Coordinates) => {
+    if (!mapRef.current) return;
+    if (!pickupMarkerRef.current) {
+      const L = await loadLeaflet();
+      const pickupIcon = createPinIcon(L, "#10b981", "Pickup");
+      const pickupMarker = L.marker([coords.lat, coords.lng], {
+        icon: pickupIcon,
+        draggable: interactivePinsRef.current,
+      }).addTo(mapRef.current);
+
+      pickupMarker.on("dragend", () => {
+        if (!interactivePinsRef.current) return;
+        const pos = pickupMarker.getLatLng();
+        onPickupDragEndRef.current?.({ lat: pos.lat, lng: pos.lng });
+      });
+
+      pickupMarkerRef.current = pickupMarker;
+    } else {
       pickupMarkerRef.current.setLatLng([coords.lat, coords.lng]);
+    }
+  }, []);
+
+  const clearPickupMarker = useCallback(() => {
+    if (pickupMarkerRef.current && mapRef.current) {
+      mapRef.current.removeLayer(pickupMarkerRef.current);
+      pickupMarkerRef.current = null;
     }
   }, []);
 
@@ -389,9 +441,9 @@ export const useLeafletMap = ({
 
   return {
     containerRef,
-    map: mapRef.current,
     isLoading,
     setPickupMarker,
+    clearPickupMarker,
     setDropoffMarker,
     drawRoutePolyline,
     drawApproachPolyline,

@@ -7,6 +7,7 @@ import SendIcon from "@mui/icons-material/Send";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { addMessage } from "@/store/slices/chatSlice";
 import { socketService } from "@/services/socketService";
+import { formatCurrentTime, generateMessageId } from "@/lib/formatters";
 import styles from "../RiderExperience.module.scss";
 
 type ChatDriverModalProps = {
@@ -47,19 +48,14 @@ export const ChatDriverModal: React.FC<ChatDriverModalProps> = ({
     const text = (textToSend || chatInput).trim();
     if (!text) return;
 
-    const timeStr = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const msgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const msgId = generateMessageId();
     const newMsg = {
       id: msgId,
       rideId,
       sender: riderProfile.name,
       senderRole: "rider" as const,
       text,
-      time: timeStr,
+      time: formatCurrentTime(),
     };
 
     dispatch(addMessage(newMsg));
@@ -67,7 +63,7 @@ export const ChatDriverModal: React.FC<ChatDriverModalProps> = ({
     socketService.sendMessage({
       id: msgId,
       rideId,
-      senderId: riderProfile.uuid || "u-rajneesh-38",
+      senderId: riderProfile.uuid,
       senderName: riderProfile.name,
       senderRole: "rider",
       text,

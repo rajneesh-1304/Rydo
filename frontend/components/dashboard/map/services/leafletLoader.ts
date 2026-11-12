@@ -1,9 +1,10 @@
-export const loadLeaflet = async (): Promise<any> => {
-    if (typeof window === "undefined") {
-        throw new Error("Leaflet can only be loaded on the client");
-    }
+import type * as Leaflet from "leaflet";
 
-    const leafletModule = await import("leaflet");
-    const L = leafletModule.default || leafletModule;
-    return L;
+export const loadLeaflet = async (): Promise<typeof Leaflet> => {
+  if (typeof window === "undefined") {
+    throw new Error("Leaflet can only be loaded on the client");
+  }
+
+  const leafletModule = await import("leaflet");
+  return (leafletModule.default || leafletModule) as typeof Leaflet;
 };

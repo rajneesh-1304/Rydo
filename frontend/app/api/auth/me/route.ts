@@ -5,9 +5,31 @@ import {
   verifyAccessToken,
   verifyRefreshToken,
 } from "@/lib/jwt";
+import { getErrorMessage } from "@/lib/errors";
+
+interface BackendUserRecord {
+  email?: string;
+  first_name?: string;
+  last_name?: string;
+  phone?: string;
+  image?: string;
+  rating?: number | string;
+  total_rides?: number;
+  is_online?: boolean;
+  vehicle?: Record<string, unknown>;
+  user?: {
+    email?: string;
+    first_name?: string;
+    last_name?: string;
+    phone?: string;
+    image?: string;
+  };
+}
 
 const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5001";
+  process.env.BACKEND_URL ||
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  "http://localhost:8080";
 
 export async function GET(req: NextRequest) {
   try {
@@ -38,7 +60,7 @@ export async function GET(req: NextRequest) {
     }
 
     const isDriver = payload.role === "driver" || payload.role === "DRIVER";
-    let realData: any = null;
+    let realData: BackendUserRecord | null = null;
 
     try {
       const endpoint = isDriver
@@ -64,10 +86,8 @@ export async function GET(req: NextRequest) {
         name:
           profileSource?.first_name && profileSource?.last_name
             ? `${profileSource.first_name} ${profileSource.last_name}`
-            : payload.name || (isDriver ? "Amit Kumar" : "Rajneesh Kumar"),
-        phone:
-          profileSource?.phone ||
-          (isDriver ? "+91 98123 45678" : "+91 98765 12340"),
+            : payload.name || (isDriver ? "Captain" : "Rider"),
+        phone: profileSource?.phone || "",
         avatar: profileSource?.image || "/amit-driver.jpg",
         rating: realData?.rating ? Number(realData.rating) : 4.85,
         totalRides: realData?.total_rides || 0,
@@ -82,9 +102,9 @@ export async function GET(req: NextRequest) {
     }
 
     return response;
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { success: false, message: err?.message || "Failed to fetch profile" },
+      { success: false, message: getErrorMessage(err, "Failed to fetch profile") },
       { status: 500 }
     );
   }

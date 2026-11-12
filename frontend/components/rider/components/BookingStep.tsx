@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Box, Typography, Button, CircularProgress } from "@mui/material";
+import { Box, Typography, Button } from "@mui/material";
 import TouchAppIcon from "@mui/icons-material/TouchApp";
 import MyLocationIcon from "@mui/icons-material/MyLocation";
 import SwapVertIcon from "@mui/icons-material/SwapVert";
@@ -18,11 +18,11 @@ import { Coordinates } from "../../dashboard/map/types";
 import {
   reverseGeocodeLocation,
   searchLocation,
-  searchLocationSuggestions,
   LocationSuggestion,
 } from "../../dashboard/map/services/geocodingService";
 import { useTaxii } from "@/context/TaxiiContext";
 import { useAppSelector } from "@/store/hooks";
+import { useAddressSuggestions } from "@/hooks/useAddressSuggestions";
 import styles from "../RiderExperience.module.scss";
 
 export const BookingStep: React.FC = () => {
@@ -50,10 +50,20 @@ export const BookingStep: React.FC = () => {
   } = useTaxii();
   const rideError = useAppSelector((state) => state.ride.rideError);
 
-  const [pickupSuggestions, setPickupSuggestions] = useState<LocationSuggestion[]>([]);
-  const [dropoffSuggestions, setDropoffSuggestions] = useState<LocationSuggestion[]>([]);
-  const [isSearchingPickup, setIsSearchingPickup] = useState(false);
-  const [isSearchingDropoff, setIsSearchingDropoff] = useState(false);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState(false);
+  const {
+    suggestions: rawPickupSuggestions,
+    isSearching: isSearchingPickup,
+    clearSuggestions: clearPickupSuggestions,
+  } = useAddressSuggestions(pickupLocation);
+  const {
+    suggestions: rawDropoffSuggestions,
+    isSearching: isSearchingDropoff,
+    clearSuggestions: clearDropoffSuggestions,
+  } = useAddressSuggestions(dropoffLocation);
+
+  const pickupSuggestions = dismissedSuggestions ? [] : rawPickupSuggestions;
+  const dropoffSuggestions = dismissedSuggestions ? [] : rawDropoffSuggestions;
 
   const locBoxRef = useRef<HTMLDivElement>(null);
 
@@ -121,69 +131,41 @@ export const BookingStep: React.FC = () => {
     { name: "ISBT 43", coords: { lat: 30.7188, lng: 76.7533 } },
   ];
 
-  // Debounced search for pickup suggestions
-  useEffect(() => {
-    if (!pickupLocation || pickupLocation.trim().length < 3) {
-      setPickupSuggestions([]);
-      return;
-    }
-    const timer = setTimeout(async () => {
-      setIsSearchingPickup(true);
-      const res = await searchLocationSuggestions(pickupLocation);
-      setPickupSuggestions(res);
-      setIsSearchingPickup(false);
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [pickupLocation]);
-
-  // Debounced search for dropoff suggestions
-  useEffect(() => {
-    if (!dropoffLocation || dropoffLocation.trim().length < 3) {
-      setDropoffSuggestions([]);
-      return;
-    }
-    const timer = setTimeout(async () => {
-      setIsSearchingDropoff(true);
-      const res = await searchLocationSuggestions(dropoffLocation);
-      setDropoffSuggestions(res);
-      setIsSearchingDropoff(false);
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [dropoffLocation]);
-
-  // Dismiss suggestions on outside click
   useEffect(() => {
     const handleDocumentClick = (e: MouseEvent) => {
       if (locBoxRef.current && !locBoxRef.current.contains(e.target as Node)) {
-        setPickupSuggestions([]);
-        setDropoffSuggestions([]);
+        clearPickupSuggestions();
+        clearDropoffSuggestions();
       }
     };
     document.addEventListener("mousedown", handleDocumentClick);
     return () => document.removeEventListener("mousedown", handleDocumentClick);
-  }, []);
+  }, [clearPickupSuggestions, clearDropoffSuggestions]);
 
   const canSearch =
     pickupLocation.trim().length > 0 && dropoffLocation.trim().length > 0;
 
   const handleSelectPickupSuggestion = (s: LocationSuggestion) => {
     const address = s.displayName + (s.secondaryText ? `, ${s.secondaryText}` : "");
+    setDismissedSuggestions(true);
     setPickupLocation(address);
     setPickupCoords(s.coords);
     recalculateNearbyDrivers(s.coords);
-    setPickupSuggestions([]);
+    clearPickupSuggestions();
     setRidesSearched(false);
   };
 
   const handleSelectDropoffSuggestion = (s: LocationSuggestion) => {
     const address = s.displayName + (s.secondaryText ? `, ${s.secondaryText}` : "");
+    setDismissedSuggestions(true);
     setDropoffLocation(address);
     setDropoffCoords(s.coords);
-    setDropoffSuggestions([]);
+    clearDropoffSuggestions();
     setRidesSearched(false);
   };
 
   const handleSelectQuickPlace = (place: { name: string; coords: Coordinates }) => {
+    setDismissedSuggestions(true);
     if (mapPinMode === "pickup") {
       setPickupLocation(`${place.name}, Chandigarh`);
       setPickupCoords(place.coords);
@@ -193,8 +175,8 @@ export const BookingStep: React.FC = () => {
       setDropoffLocation(`${place.name}, Chandigarh`);
       setDropoffCoords(place.coords);
     }
-    setPickupSuggestions([]);
-    setDropoffSuggestions([]);
+    clearPickupSuggestions();
+    clearDropoffSuggestions();
     setRidesSearched(false);
   };
 
@@ -227,8 +209,9 @@ export const BookingStep: React.FC = () => {
   const handleSearchCabs = async () => {
     if (!canSearch) return;
 
-    setPickupSuggestions([]);
-    setDropoffSuggestions([]);
+    setDismissedSuggestions(true);
+    clearPickupSuggestions();
+    clearDropoffSuggestions();
 
     if (pickupLocation && !pickupCoords) {
       const p = await searchLocation(pickupLocation);
@@ -305,8 +288,12 @@ export const BookingStep: React.FC = () => {
                   type="text"
                   className={styles.locInput}
                   value={pickupLocation}
-                  onFocus={() => setMapPinMode("pickup")}
+                  onFocus={() => {
+                    setMapPinMode("pickup");
+                    setDismissedSuggestions(false);
+                  }}
                   onChange={(e) => {
+                    setDismissedSuggestions(false);
                     setPickupLocation(e.target.value);
                     setRidesSearched(false);
                   }}
@@ -364,8 +351,12 @@ export const BookingStep: React.FC = () => {
                   type="text"
                   className={styles.locInput}
                   value={dropoffLocation}
-                  onFocus={() => setMapPinMode("dropoff")}
+                  onFocus={() => {
+                    setMapPinMode("dropoff");
+                    setDismissedSuggestions(false);
+                  }}
                   onChange={(e) => {
+                    setDismissedSuggestions(false);
                     setDropoffLocation(e.target.value);
                     setRidesSearched(false);
                   }}
