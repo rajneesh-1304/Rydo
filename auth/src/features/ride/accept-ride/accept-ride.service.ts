@@ -37,6 +37,7 @@ export class AcceptRideHandler {
     }
 
     ride.driver_id = driver.uuid;
+    ride.driver = driver;
     ride.status = RideStatus.ACCEPTED;
     ride.accepted_at = new Date();
 

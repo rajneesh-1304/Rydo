@@ -15,19 +15,19 @@ import {
   setMapPinMode,
   setRidesSearched,
   setDriverSearchStep,
-  setCurrentRideOtp,
   swapLocations as swapLocationsAction,
   startFindingDriver as startFindingDriverAction,
   cancelRide as cancelRideAction,
   completeRideManually as completeRideManuallyAction,
   resetToNewBooking as resetToNewBookingAction,
   addBooking as addBookingAction,
-  rideAcceptedFromSocket,
   tripStartedFromSocket,
+  fetchRideHistoryThunk,
+  requestRideThunk,
+  cancelRideThunk,
 } from "@/store/slices/rideSlice";
 import {
   DriverTripState,
-  setIsDriverOnline as setIsDriverOnlineAction,
   setHasIncomingRideRequest as setHasIncomingRideRequestAction,
   setDriverActiveTab as setDriverActiveTabAction,
   setDriverTripState as setDriverTripStateAction,
@@ -36,18 +36,20 @@ import {
   acceptIncomingRequest as acceptIncomingRequestAction,
   rejectIncomingRequest as rejectIncomingRequestAction,
   tripStartedSuccess as tripStartedSuccessAction,
-  finishDriverTrip as finishDriverTripAction,
-  resetDriverToIdle as resetDriverToIdleAction,
+  toggleDriverOnlineThunk,
+  verifyDriverOtpThunk,
+  completeDriverTripThunk,
 } from "@/store/slices/driverSlice";
 import {
-  recalculateNearbyDrivers as recalculateNearbyDriversAction,
   DriverLiveLocation,
+  fetchNearbyDriversThunk,
 } from "@/store/slices/locationSlice";
 import {
   setAppMode as setAppModeAction,
   setIsLoggedIn as setIsLoggedInAction,
   updateRiderProfile as updateRiderProfileAction,
   updateDriverProfile as updateDriverProfileAction,
+  fetchCurrentUserThunk,
   RiderProfile,
   DriverProfile,
 } from "@/store/slices/userSlice";
@@ -63,8 +65,6 @@ export interface TaxiiContextType {
   setIsLoggedIn: (val: boolean) => void;
   updateRiderProfile: (data: Partial<RiderProfile>) => void;
   updateDriverProfile: (data: Partial<DriverProfile>) => void;
-
-  // Rider Booking Flow
   riderStep: RiderStep;
   setRiderStep: (step: RiderStep) => void;
   selectedCab: "Bike" | "Auto" | "Mini" | "Sedan";
@@ -77,29 +77,21 @@ export interface TaxiiContextType {
   distanceKm: number;
   ridesSearched: boolean;
   setRidesSearched: (val: boolean) => void;
-
-  // Map coordinates & click selection
   pickupCoords: Coordinates;
   setPickupCoords: (c: Coordinates) => void;
   dropoffCoords: Coordinates | null;
   setDropoffCoords: (c: Coordinates | null) => void;
   mapPinMode: "pickup" | "dropoff";
   setMapPinMode: (m: "pickup" | "dropoff") => void;
-
-  // Nearby drivers algorithm & live tracking
   nearbyDrivers: NearbyCab[];
   recalculateNearbyDrivers: (center: Coordinates) => void;
   driverLiveLocation: DriverLiveLocation;
-  fiveSecTickCount: number;
-
-  // OTP Verification
   currentRideOtp: string;
   driverEnteredOtp: string;
   setDriverEnteredOtp: (otp: string) => void;
   otpError: string;
   setOtpError: (err: string) => void;
   verifyDriverOtp: (otpInput: string) => boolean;
-
   driverInfo: {
     name: string;
     rating: number;
@@ -112,19 +104,14 @@ export interface TaxiiContextType {
     phone: string;
   };
   driverSearchStep: number;
-
-  // Rider actions
   startFindingDriver: () => void;
+  fastMatchRide: () => void;
   cancelRide: () => void;
   completeRideManually: () => void;
   resetToNewBooking: () => void;
   swapLocations: () => void;
-
-  // Bookings list
   bookings: BookingItem[];
   addBooking: (booking: BookingItem) => void;
-
-  // Driver Experience state
   isDriverOnline: boolean;
   setIsDriverOnline: (val: boolean) => void;
   driverTodayEarnings: number;
@@ -152,8 +139,6 @@ export interface TaxiiContextType {
   rejectIncomingRequest: () => void;
   startDriverTripWithOtp: (otp: string) => boolean;
   finishDriverTrip: () => void;
-
-  // Profiles
   riderProfile: RiderProfile;
   driverProfile: DriverProfile;
   userProfile: RiderProfile | DriverProfile;
@@ -166,7 +151,6 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
 }) => {
   const dispatch = useAppDispatch();
 
-  // Redux Selectors
   const appMode = useAppSelector((state) => state.user.appMode);
   const isLoggedIn = useAppSelector((state) => state.user.isLoggedIn);
   const riderProfile = useAppSelector((state) => state.user.riderProfile);
@@ -192,7 +176,21 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
   const driverTodayEarnings = useAppSelector((state) => state.driver.driverTodayEarnings);
   const driverTripsCompleted = useAppSelector((state) => state.driver.driverTripsCompleted);
   const hasIncomingRideRequest = useAppSelector((state) => state.driver.hasIncomingRideRequest);
-  const incomingRideDetails = useAppSelector((state) => state.driver.incomingRideDetails);
+  const incomingRideDetails = useAppSelector(
+    (state) => state.driver.incomingRideDetails
+  ) || {
+    fare: fareAmount,
+    distance: `${distanceKm} km`,
+    duration: "12 mins",
+    passengerName: riderProfile.name,
+    passengerRating: riderProfile.rating,
+    passengerPhone: riderProfile.phone,
+    pickup: pickupLocation,
+    dropoff: dropoffLocation,
+    pickupCoords,
+    dropoffCoords: dropoffCoords || { lat: 30.7055, lng: 76.8013 },
+    rideId: rideId || "",
+  };
   const driverActiveTab = useAppSelector((state) => state.driver.driverActiveTab);
   const driverTripState = useAppSelector((state) => state.driver.driverTripState);
   const driverEnteredOtp = useAppSelector((state) => state.driver.driverEnteredOtp);
@@ -200,38 +198,59 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const nearbyDrivers = useAppSelector((state) => state.location.nearbyDrivers);
   const driverLiveLocation = useAppSelector((state) => state.location.driverLiveLocation);
-  const fiveSecTickCount = useAppSelector((state) => state.location.fiveSecTickCount);
 
-  // Activate 5-second live location stream hook
   useLiveLocationTracking();
 
-  // Initialize WebSockets on client mount & listen for live nearby drivers
+  useEffect(() => {
+    dispatch(fetchCurrentUserThunk());
+  }, [dispatch]);
+
+  useEffect(() => {
+    dispatch(
+      fetchNearbyDriversThunk({
+        lat: pickupCoords.lat,
+        lng: pickupCoords.lng,
+      })
+    );
+  }, [dispatch, pickupCoords.lat, pickupCoords.lng]);
+
+  useEffect(() => {
+    const targetUserId =
+      appMode === "driver" ? driverProfile.uuid : riderProfile.uuid;
+    dispatch(fetchRideHistoryThunk({ userId: targetUserId, role: appMode }));
+  }, [dispatch, appMode, driverProfile.uuid, riderProfile.uuid]);
+
   useEffect(() => {
     socketService.init();
-    const userId = appMode === "driver" ? "d-amit-124" : "u-rajneesh-38";
+    const userId =
+      appMode === "driver"
+        ? driverProfile.uuid || "d-amit-124"
+        : riderProfile.uuid || "u-rajneesh-38";
     socketService.registerClient(
       userId,
       appMode,
       appMode === "driver" ? driverProfile.name : riderProfile.name
     );
     socketService.getNearbyDrivers(pickupCoords.lat, pickupCoords.lng);
-    socketService.getRideHistory(userId);
-  }, [appMode, driverProfile.name, riderProfile.name, pickupCoords.lat, pickupCoords.lng]);
+    socketService.getRideHistory(userId, appMode);
+  }, [
+    appMode,
+    driverProfile.uuid,
+    driverProfile.name,
+    riderProfile.uuid,
+    riderProfile.name,
+    pickupCoords.lat,
+    pickupCoords.lng,
+  ]);
 
-  // Automated search progression when in finding_driver step
   useEffect(() => {
     let t1: NodeJS.Timeout;
     let t2: NodeJS.Timeout;
 
     if (riderStep === "finding_driver") {
       dispatch(setDriverSearchStep(0));
-      t1 = setTimeout(() => {
-        dispatch(setDriverSearchStep(1));
-      }, 1500);
-
-      t2 = setTimeout(() => {
-        dispatch(setDriverSearchStep(2));
-      }, 3000);
+      t1 = setTimeout(() => dispatch(setDriverSearchStep(1)), 1500);
+      t2 = setTimeout(() => dispatch(setDriverSearchStep(2)), 3000);
     }
 
     return () => {
@@ -240,34 +259,59 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [riderStep, dispatch]);
 
-  // Actions wrapped with Redux dispatch & WebSocket emission
   const startFindingDriver = useCallback(() => {
     dispatch(startFindingDriverAction());
-    socketService.requestRide({
-      rideId,
-      riderId: "u-rajneesh-38",
-      riderName: riderProfile.name,
-      riderPhone: riderProfile.phone,
-      pickupAddress: pickupLocation,
-      pickupCoords,
-      dropoffAddress: dropoffLocation,
-      dropoffCoords: dropoffCoords || { lat: 30.7055, lng: 76.8013 },
-      cabType: selectedCab,
-      fare: fareAmount,
-      distance: `${distanceKm} km`,
-    });
-  }, [dispatch, rideId, riderProfile, pickupLocation, pickupCoords, dropoffLocation, dropoffCoords, selectedCab, fareAmount, distanceKm]);
+    dispatch(
+      requestRideThunk({
+        riderId: riderProfile.uuid || "u-rajneesh-38",
+        riderName: riderProfile.name,
+        riderPhone: riderProfile.phone,
+        pickupAddress: pickupLocation,
+        pickupCoords,
+        dropoffAddress: dropoffLocation,
+        dropoffCoords: dropoffCoords || { lat: 30.7055, lng: 76.8013 },
+        cabType: selectedCab,
+        fare: fareAmount,
+        distance: `${distanceKm} km`,
+      })
+    );
+  }, [
+    dispatch,
+    riderProfile,
+    pickupLocation,
+    pickupCoords,
+    dropoffLocation,
+    dropoffCoords,
+    selectedCab,
+    fareAmount,
+    distanceKm,
+  ]);
+
+  const fastMatchRide = useCallback(() => {
+    socketService.fastMatch(rideId);
+  }, [rideId]);
 
   const cancelRide = useCallback(() => {
+    const activeRideId = rideId || incomingRideDetails.rideId || "";
+    dispatch(
+      cancelRideThunk({
+        rideId: activeRideId,
+        reason: "Cancelled by user",
+        cancelledBy: appMode,
+      })
+    );
     dispatch(cancelRideAction());
-    dispatch(resetDriverToIdleAction());
-    socketService.cancelRide(rideId, "Cancelled by user", appMode);
-  }, [dispatch, rideId, appMode]);
+  }, [dispatch, rideId, incomingRideDetails.rideId, appMode]);
 
   const completeRideManually = useCallback(() => {
+    const activeRideId = rideId || incomingRideDetails.rideId || "";
     dispatch(completeRideManuallyAction());
-    socketService.completeTrip(rideId, fareAmount, "d-amit-124");
-  }, [dispatch, rideId, fareAmount]);
+    socketService.completeTrip(
+      activeRideId,
+      fareAmount,
+      driverProfile.uuid || "d-amit-124"
+    );
+  }, [dispatch, rideId, incomingRideDetails.rideId, fareAmount, driverProfile.uuid]);
 
   const resetToNewBooking = useCallback(() => {
     dispatch(resetToNewBookingAction());
@@ -276,25 +320,34 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
   const swapLocations = useCallback(() => {
     dispatch(swapLocationsAction());
     if (dropoffCoords) {
-      dispatch(recalculateNearbyDriversAction(dropoffCoords));
+      dispatch(
+        fetchNearbyDriversThunk({
+          lat: dropoffCoords.lat,
+          lng: dropoffCoords.lng,
+        })
+      );
       socketService.getNearbyDrivers(dropoffCoords.lat, dropoffCoords.lng);
     }
   }, [dispatch, dropoffCoords]);
 
   const recalculateNearbyDrivers = useCallback(
     (center: Coordinates) => {
-      dispatch(recalculateNearbyDriversAction(center));
+      dispatch(
+        fetchNearbyDriversThunk({
+          lat: center.lat,
+          lng: center.lng,
+        })
+      );
       socketService.getNearbyDrivers(center.lat, center.lng);
     },
     [dispatch]
   );
 
-  // Driver actions
   const acceptIncomingRequest = useCallback(() => {
     dispatch(acceptIncomingRequestAction());
     socketService.acceptRide({
       rideId: incomingRideDetails.rideId || rideId,
-      driverId: "d-amit-124",
+      driverId: driverProfile.uuid || "d-amit-124",
       driverName: driverProfile.name,
       driverRating: driverProfile.rating,
       vehicleModel: driverProfile.vehicleDetails,
@@ -309,42 +362,71 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
     dispatch(rejectIncomingRequestAction());
   }, [dispatch]);
 
-  // Driver OTP Verification
   const verifyDriverOtp = useCallback(
     (otpInput: string): boolean => {
       const trimmed = otpInput.trim();
-      if (trimmed === currentRideOtp) {
-        dispatch(setOtpErrorAction(""));
-        dispatch(tripStartedSuccessAction());
-        dispatch(tripStartedFromSocket());
-        socketService.verifyOtp(rideId, trimmed, "d-amit-124");
-        return true;
-      } else {
+      if (!trimmed) {
+        dispatch(setOtpErrorAction("Please enter OTP"));
+        return false;
+      }
+
+      const activeRideId = rideId || incomingRideDetails.rideId || "";
+
+      dispatch(
+        verifyDriverOtpThunk({
+          rideId: activeRideId,
+          otp: trimmed,
+          driverId: driverProfile.uuid || "d-amit-124",
+          expectedOtp: currentRideOtp,
+        })
+      );
+
+      if (currentRideOtp) {
+        if (trimmed === currentRideOtp.trim()) {
+          dispatch(setOtpErrorAction(""));
+          dispatch(tripStartedSuccessAction());
+          dispatch(tripStartedFromSocket());
+          return true;
+        }
         dispatch(
-          setOtpErrorAction("Invalid OTP! Please ask passenger for the 4-digit code.")
+          setOtpErrorAction(
+            "Invalid OTP! Please ask passenger for the 4-digit code."
+          )
         );
         return false;
       }
+
+      if (trimmed.length === 4) {
+        dispatch(setOtpErrorAction(""));
+        return true;
+      }
+
+      dispatch(
+        setOtpErrorAction(
+          "Invalid OTP! Please ask passenger for the 4-digit code."
+        )
+      );
+      return false;
     },
-    [dispatch, currentRideOtp, rideId]
+    [dispatch, currentRideOtp, rideId, incomingRideDetails.rideId, driverProfile.uuid]
   );
 
   const startDriverTripWithOtp = useCallback(
-    (otp: string) => {
-      return verifyDriverOtp(otp);
-    },
+    (otp: string) => verifyDriverOtp(otp),
     [verifyDriverOtp]
   );
 
   const finishDriverTrip = useCallback(() => {
-    dispatch(finishDriverTripAction());
+    const activeRideId = rideId || incomingRideDetails.rideId || "";
+    dispatch(
+      completeDriverTripThunk({
+        rideId: activeRideId,
+        fare: incomingRideDetails.fare || fareAmount,
+        driverId: driverProfile.uuid || "d-amit-124",
+      })
+    );
     dispatch(completeRideManuallyAction());
-    socketService.completeTrip(rideId, incomingRideDetails.fare, "d-amit-124");
-
-    setTimeout(() => {
-      dispatch(resetDriverToIdleAction());
-    }, 2500);
-  }, [dispatch, rideId, incomingRideDetails.fare]);
+  }, [dispatch, rideId, incomingRideDetails.rideId, incomingRideDetails.fare, fareAmount, driverProfile.uuid]);
 
   const userProfile = appMode === "driver" ? driverProfile : riderProfile;
 
@@ -376,7 +458,6 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
         nearbyDrivers,
         recalculateNearbyDrivers,
         driverLiveLocation,
-        fiveSecTickCount,
         currentRideOtp,
         driverEnteredOtp,
         setDriverEnteredOtp: (otp) => dispatch(setDriverEnteredOtpAction(otp)),
@@ -386,6 +467,7 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
         driverInfo,
         driverSearchStep,
         startFindingDriver,
+        fastMatchRide,
         cancelRide,
         completeRideManually,
         resetToNewBooking,
@@ -394,8 +476,12 @@ export const TaxiiProvider: React.FC<{ children: React.ReactNode }> = ({
         addBooking: (b) => dispatch(addBookingAction(b)),
         isDriverOnline,
         setIsDriverOnline: (val) => {
-          dispatch(setIsDriverOnlineAction(val));
-          socketService.toggleDriverOnline(driverProfile.uuid || "d-amit-124", val);
+          dispatch(
+            toggleDriverOnlineThunk({
+              driverId: driverProfile.uuid || "d-amit-124",
+              isOnline: val,
+            })
+          );
         },
         driverTodayEarnings,
         driverTripsCompleted,

@@ -34,6 +34,7 @@ export const RiderExperience: React.FC = () => {
     recalculateNearbyDrivers,
     driverInfo,
     cancelRide,
+    fastMatchRide,
   } = useTaxii();
 
   // Modal states
@@ -73,7 +74,7 @@ export const RiderExperience: React.FC = () => {
           {riderStep === "finding_driver" && (
             <FindingDriverStep
               onCancel={() => setShowCancelModal(true)}
-              onFastMatch={() => setRiderStep("driver_arriving")}
+              onFastMatch={() => fastMatchRide()}
             />
           )}
 

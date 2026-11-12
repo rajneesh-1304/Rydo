@@ -36,10 +36,13 @@ export const DriverExperience: React.FC = () => {
     rejectIncomingRequest,
     startDriverTripWithOtp,
     finishDriverTrip,
+    cancelRide,
     otpError,
     setOtpError,
+    currentRideOtp,
     driverLiveLocation,
-    fiveSecTickCount,
+    bookings,
+    driverInfo,
   } = useTaxii();
 
   const dispatch = useAppDispatch();
@@ -68,9 +71,11 @@ export const DriverExperience: React.FC = () => {
       minute: "2-digit",
     });
 
+    const activeRideId = rideId || incomingRideDetails.rideId || "";
+    const msgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const msg = {
-      id: `msg-${Date.now()}`,
-      rideId,
+      id: msgId,
+      rideId: activeRideId,
       sender: driverProfile.name,
       senderRole: "driver" as const,
       text,
@@ -79,8 +84,9 @@ export const DriverExperience: React.FC = () => {
 
     dispatch(addMessage(msg));
     socketService.sendMessage({
-      rideId: rideId || incomingRideDetails.rideId || "BK-9021",
-      senderId: "d-amit-124",
+      id: msgId,
+      rideId: activeRideId,
+      senderId: driverProfile.uuid || "d-amit-124",
       senderName: driverProfile.name,
       senderRole: "driver",
       text,
@@ -102,14 +108,14 @@ export const DriverExperience: React.FC = () => {
 
   const handleConfirmDriverCancel = () => {
     setShowDriverCancelModal(false);
+    cancelRide();
     setDriverTripState("idle");
   };
 
-  // Coordinates for Chandigarh driver updated in real-time
-  const driverLocation =
-    driverTripState !== "idle" && driverLiveLocation
-      ? { lat: driverLiveLocation.lat, lng: driverLiveLocation.lng }
-      : { lat: 30.7333, lng: 76.7794 };
+  const tripOriginCoords =
+    driverTripState === "in_progress"
+      ? incomingRideDetails.pickupCoords
+      : { lat: 30.7425, lng: 76.7675 };
   const targetLocation =
     driverTripState === "in_progress"
       ? incomingRideDetails.dropoffCoords
@@ -214,7 +220,7 @@ export const DriverExperience: React.FC = () => {
 
                     <div className={styles.liveGpsPulseBadge}>
                       <div className={styles.pulseDot} />
-                      <span>Live GPS Radar • 5s Interval Active ({driverLiveLocation.speed} km/h)</span>
+                      <span>Live GPS • Road Route Active ({driverLiveLocation.speed} km/h)</span>
                     </div>
 
                     <div className={styles.passengerCard}>
@@ -223,7 +229,10 @@ export const DriverExperience: React.FC = () => {
                           {incomingRideDetails.passengerName}
                         </div>
                         <div className={styles.passengerPickupDist}>
-                          Pickup: {incomingRideDetails.pickup} (1.2 km away)
+                          Pickup: {incomingRideDetails.pickup}
+                          {driverInfo.distanceKm > 0
+                            ? ` (${driverInfo.distanceKm} km away)`
+                            : ""}
                         </div>
                       </div>
 
@@ -256,17 +265,42 @@ export const DriverExperience: React.FC = () => {
                         Ask passenger for the OTP shown on their screen to start the drive
                       </div>
 
-                      <input
-                        type="text"
-                        maxLength={4}
-                        placeholder="e.g. 4829"
-                        value={otpInput}
-                        onChange={(e) => {
-                          setOtpInput(e.target.value);
-                          setOtpError("");
-                        }}
-                        className={styles.otpInput}
-                      />
+                      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                        <input
+                          type="text"
+                          maxLength={4}
+                          placeholder="4-digit OTP"
+                          value={otpInput}
+                          onChange={(e) => {
+                            setOtpInput(e.target.value);
+                            setOtpError("");
+                          }}
+                          className={styles.otpInput}
+                          style={{ flex: 1 }}
+                        />
+                        {currentRideOtp && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOtpInput(currentRideOtp);
+                              setOtpError("");
+                            }}
+                            style={{
+                              padding: "8px 12px",
+                              borderRadius: "8px",
+                              backgroundColor: "#e2e8f0",
+                              border: "none",
+                              cursor: "pointer",
+                              fontSize: "12px",
+                              fontWeight: 600,
+                              color: "#1e293b",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            Fill OTP ({currentRideOtp})
+                          </button>
+                        )}
+                      </div>
 
                       {otpError && (
                         <div className={styles.otpError}>
@@ -310,7 +344,7 @@ export const DriverExperience: React.FC = () => {
 
                     <div className={styles.liveGpsPulseBadge}>
                       <div className={styles.pulseDot} />
-                      <span>Live GPS Navigation • 5s Interval Active ({driverLiveLocation.speed} km/h)</span>
+                      <span>Live GPS Navigation • Road Route Active ({driverLiveLocation.speed} km/h)</span>
                     </div>
 
                     <div className={styles.destinationBox}>
@@ -402,16 +436,6 @@ export const DriverExperience: React.FC = () => {
                         ? "You will be alerted instantly when passengers nearby request a ride."
                         : "Turn on the Online switch at top right to start receiving trips."}
                     </div>
-
-                    {isDriverOnline && (
-                      <button
-                        type="button"
-                        className={styles.btnSimulate}
-                        onClick={() => setHasIncomingRideRequest(true)}
-                      >
-                        ⚡ Simulate Incoming Request (₹220)
-                      </button>
-                    )}
                   </div>
                 )}
               </>
@@ -421,30 +445,43 @@ export const DriverExperience: React.FC = () => {
               <div className={styles.earningsContainer}>
                 <div className={styles.breakdownCard}>
                   <div className={styles.breakdownTitle}>
-                    Today&apos;s Earnings Breakdown
+                    Earnings Breakdown
                   </div>
                   <div className={styles.breakdownRow}>
-                    <span>Trip Fares ({driverTripsCompleted} completed)</span>
-                    <span className={styles.breakdownRowBold}>₹{driverTodayEarnings - 170}</span>
-                  </div>
-                  <div className={styles.breakdownRow}>
-                    <span>Peak Surge Incentives</span>
-                    <span className={styles.breakdownRowBold}>₹170</span>
+                    <span>
+                      Completed Trip Fares (
+                      {driverTripsCompleted ||
+                        bookings.filter((b) => b.status === "Completed").length}{" "}
+                      trips)
+                    </span>
+                    <span className={styles.breakdownRowBold}>
+                      ₹
+                      {driverTodayEarnings +
+                        bookings
+                          .filter((b) => b.status === "Completed")
+                          .reduce((sum, b) => sum + (b.price || 0), 0)}
+                    </span>
                   </div>
                   <div className={styles.breakdownTotalRow}>
-                    <span>Total Credited Today</span>
-                    <span className={styles.breakdownTotalVal}>₹{driverTodayEarnings}</span>
+                    <span>Total Credited</span>
+                    <span className={styles.breakdownTotalVal}>
+                      ₹
+                      {driverTodayEarnings +
+                        bookings
+                          .filter((b) => b.status === "Completed")
+                          .reduce((sum, b) => sum + (b.price || 0), 0)}
+                    </span>
                   </div>
                 </div>
 
                 <div className={styles.payoutAccountCard}>
                   <div className={styles.payoutTitle}>
-                    Payout Account Details
+                    Driver Account Details
                   </div>
-                  <div>Bank: HDFC Bank (Savings)</div>
-                  <div>Account: **** **** 4812 (Verified)</div>
+                  <div>Captain: {driverProfile.name}</div>
+                  <div>Vehicle: {driverProfile.vehicleDetails} ({driverProfile.vehiclePlate})</div>
                   <div className={styles.payoutActiveBadge}>
-                    ✓ Daily automatic payouts active
+                    ✓ Direct UPI settlement active
                   </div>
                 </div>
               </div>
@@ -454,12 +491,15 @@ export const DriverExperience: React.FC = () => {
 
         <Box className={styles.mapCard}>
           <MapComponent
-            initialCenter={driverLocation}
+            initialCenter={tripOriginCoords}
             zoom={14}
             showSearchOverlay={false}
             showControls={true}
-            pickupCoords={driverLocation}
+            pickupCoords={tripOriginCoords}
             dropoffCoords={driverTripState !== "idle" ? targetLocation : null}
+            liveDriverCoords={
+              driverTripState !== "idle" ? driverLiveLocation : null
+            }
           />
         </Box>
       </Box>

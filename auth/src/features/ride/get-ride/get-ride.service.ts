@@ -15,4 +15,26 @@ export class GetRideHandler {
     }
     return ride;
   }
+
+  public async getRidesByRider(riderId: string): Promise<Rides[]> {
+    return this.rideRepository.findRidesByRider(riderId);
+  }
+
+  public async getRidesByDriver(driverId: string): Promise<Rides[]> {
+    return this.rideRepository.findRidesByDriver(driverId);
+  }
+
+  public async getAllRides(): Promise<Rides[]> {
+    return this.rideRepository.find({
+      order: { created_at: 'DESC' },
+      relations: {
+        rider: true,
+        driver: {
+          user: true,
+          vehicle: true,
+        },
+      },
+      take: 50,
+    });
+  }
 }

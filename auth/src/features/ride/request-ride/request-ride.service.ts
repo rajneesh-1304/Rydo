@@ -21,6 +21,8 @@ export class RequestRideHandler {
       );
     }
 
+    const otp = Math.floor(1000 + Math.random() * 9000).toString();
+
     const newRide = this.rideRepository.create({
       rider_id: rider.uuid,
       pickup_address: rideData.pickup_address,
@@ -31,6 +33,7 @@ export class RequestRideHandler {
       dropoff_longitude: String(rideData.dropoff_longitude),
       distance: String(rideData.distance),
       fare: rideData.fare ? String(rideData.fare) : undefined,
+      otp,
       status: RideStatus.REQUESTED,
     });
 

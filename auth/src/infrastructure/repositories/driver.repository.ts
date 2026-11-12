@@ -26,7 +26,7 @@ function calculateHaversineKm(
   lat2: number,
   lon2: number,
 ): number {
-  const R = 6371; // Earth radius in km
+  const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
   const a =
@@ -66,12 +66,12 @@ export class DriverRepository extends Repository<Driver> {
   }
 
   public async saveDriverDetails(data: Partial<Driver>): Promise<Driver> {
+    if (!data.uuid) {
+      data.uuid = `d-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 8)}`;
+    }
     return this.save(data);
   }
 
-  /**
-   * Real Haversine-calculated nearby drivers from pickup location
-   */
   public async findNearbyDrivers(
     centerLat: number,
     centerLng: number,
@@ -119,7 +119,6 @@ export class DriverRepository extends Repository<Driver> {
         }
       }
 
-      // Sort by closest first
       return results.sort((a, b) => a.distanceKm - b.distanceKm);
     } catch {
       return [];
@@ -143,7 +142,6 @@ export class DriverRepository extends Repository<Driver> {
         return this.findDriver(nearby[0].driverId);
       }
 
-      // Fallback to first available active driver
       const drivers = await this.find({
         relations: {
           vehicle: true,

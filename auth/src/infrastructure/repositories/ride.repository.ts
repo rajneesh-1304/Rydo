@@ -58,6 +58,10 @@ export class RideRepository extends Repository<Rides> {
       order: { created_at: 'DESC' },
       relations: {
         rider: true,
+        driver: {
+          user: true,
+          vehicle: true,
+        },
       },
     });
   }

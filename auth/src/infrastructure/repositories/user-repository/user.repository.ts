@@ -20,6 +20,9 @@ export class UserRepository extends Repository<Users> {
   }
 
   public async saveUser(data: IUserRepository) {
+    if (!data.uuid) {
+      data.uuid = `u-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 8)}`;
+    }
     return this.save(data);
   }
 

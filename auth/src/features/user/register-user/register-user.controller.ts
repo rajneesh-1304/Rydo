@@ -9,6 +9,20 @@ export class UserSaveController {
   constructor(private readonly handler: UserSaveHandler) { }
 
   @Post()
+  async handleRoot(
+    @Body() data: RegisterUserDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const command = new RegisterUserCommand(data);
+    const user = await this.handler.handle(command);
+    return res.status(HttpStatus.OK).json({
+      statusCode: HttpStatus.OK,
+      message: 'User information saved successfully',
+      data: user,
+    });
+  }
+
+  @Post('register')
   async handle(
     @Body() data: RegisterUserDto,
     @Res({ passthrough: true }) res: Response,

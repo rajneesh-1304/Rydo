@@ -1,5 +1,6 @@
-import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { Coordinates } from "@/components/dashboard/map/types";
+import { socketService } from "@/services/socketService";
 
 export interface IncomingRideDetails {
   fare: number;
@@ -27,35 +28,108 @@ export interface DriverState {
   driverTodayEarnings: number;
   driverTripsCompleted: number;
   hasIncomingRideRequest: boolean;
-  incomingRideDetails: IncomingRideDetails;
+  incomingRideDetails: IncomingRideDetails | null;
   driverActiveTab: "home" | "earnings" | "profile";
   driverTripState: DriverTripState;
   driverEnteredOtp: string;
   otpError: string;
+  isUpdatingStatus: boolean;
 }
+
+const BACKEND_URL =
+  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5001";
+
+export const toggleDriverOnlineThunk = createAsyncThunk(
+  "driver/toggleOnline",
+  async (
+    payload: { driverId: string; isOnline: boolean },
+    { dispatch, rejectWithValue }
+  ) => {
+    try {
+      dispatch(setIsDriverOnline(payload.isOnline));
+      socketService.toggleDriverOnline(payload.driverId, payload.isOnline);
+
+      await fetch(`${BACKEND_URL}/drivers/${payload.driverId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_online: payload.isOnline }),
+      });
+
+      return payload.isOnline;
+    } catch (err: any) {
+      return rejectWithValue(err.message || "Failed to toggle online status");
+    }
+  }
+);
+
+export const verifyDriverOtpThunk = createAsyncThunk(
+  "driver/verifyOtp",
+  async (
+    payload: {
+      rideId: string;
+      otp: string;
+      driverId: string;
+      expectedOtp?: string;
+    },
+    { dispatch, rejectWithValue }
+  ) => {
+    try {
+      const trimmed = payload.otp.trim();
+      if (!trimmed || trimmed.length !== 4) {
+        throw new Error("Please enter a valid 4-digit OTP");
+      }
+
+      socketService.verifyOtp(payload.rideId, trimmed, payload.driverId);
+
+      if (payload.expectedOtp) {
+        if (trimmed !== payload.expectedOtp.trim()) {
+          throw new Error(
+            "Invalid OTP code! Please ask passenger for the 4-digit code."
+          );
+        }
+        dispatch(tripStartedSuccess());
+      }
+
+      return { success: true, rideId: payload.rideId };
+    } catch (err: any) {
+      dispatch(setOtpError(err.message));
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const completeDriverTripThunk = createAsyncThunk(
+  "driver/completeTrip",
+  async (
+    payload: { rideId: string; fare?: number; driverId?: string },
+    { dispatch }
+  ) => {
+    dispatch(finishDriverTrip());
+    socketService.completeTrip(payload.rideId, payload.fare, payload.driverId);
+
+    await fetch(`${BACKEND_URL}/rides/${payload.rideId}/complete`, {
+      method: "PATCH",
+    }).catch(() => {});
+
+    setTimeout(() => {
+      dispatch(resetDriverToIdle());
+    }, 2500);
+
+    return payload;
+  }
+);
 
 const initialState: DriverState = {
   isDriverOnline: true,
-  driverTodayEarnings: 1250,
-  driverTripsCompleted: 6,
-  hasIncomingRideRequest: true,
-  incomingRideDetails: {
-    fare: 220,
-    distance: "4.8 km",
-    duration: "12 min",
-    passengerName: "Rajneesh Kumar",
-    passengerRating: 4.9,
-    passengerPhone: "+91 98765 12340",
-    pickup: "Sector 17, Chandigarh",
-    dropoff: "Elante Mall, Chandigarh",
-    pickupCoords: { lat: 30.7414, lng: 76.7681 },
-    dropoffCoords: { lat: 30.7055, lng: 76.8013 },
-    rideId: "BK-9021",
-  },
+  driverTodayEarnings: 0,
+  driverTripsCompleted: 0,
+  hasIncomingRideRequest: false,
+  incomingRideDetails: null,
   driverActiveTab: "home",
   driverTripState: "idle",
   driverEnteredOtp: "",
   otpError: "",
+  isUpdatingStatus: false,
 };
 
 export const driverSlice = createSlice({
@@ -71,10 +145,16 @@ export const driverSlice = createSlice({
     setHasIncomingRideRequest: (state, action: PayloadAction<boolean>) => {
       state.hasIncomingRideRequest = action.payload;
     },
-    setIncomingRideDetails: (state, action: PayloadAction<Partial<IncomingRideDetails>>) => {
-      state.incomingRideDetails = { ...state.incomingRideDetails, ...action.payload };
+    setIncomingRideDetails: (
+      state,
+      action: PayloadAction<IncomingRideDetails | null>
+    ) => {
+      state.incomingRideDetails = action.payload;
     },
-    setDriverActiveTab: (state, action: PayloadAction<"home" | "earnings" | "profile">) => {
+    setDriverActiveTab: (
+      state,
+      action: PayloadAction<"home" | "earnings" | "profile">
+    ) => {
       state.driverActiveTab = action.payload;
     },
     setDriverTripState: (state, action: PayloadAction<DriverTripState>) => {
@@ -101,13 +181,28 @@ export const driverSlice = createSlice({
     },
     finishDriverTrip: (state) => {
       state.driverTripState = "completed";
-      state.driverTodayEarnings += state.incomingRideDetails.fare;
+      if (state.incomingRideDetails?.fare) {
+        state.driverTodayEarnings += state.incomingRideDetails.fare;
+      }
       state.driverTripsCompleted += 1;
     },
     resetDriverToIdle: (state) => {
       state.driverTripState = "idle";
       state.hasIncomingRideRequest = false;
     },
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(toggleDriverOnlineThunk.pending, (state) => {
+        state.isUpdatingStatus = true;
+      })
+      .addCase(toggleDriverOnlineThunk.fulfilled, (state, action) => {
+        state.isUpdatingStatus = false;
+        state.isDriverOnline = action.payload;
+      })
+      .addCase(toggleDriverOnlineThunk.rejected, (state) => {
+        state.isUpdatingStatus = false;
+      });
   },
 });
 
@@ -127,4 +222,3 @@ export const {
 } = driverSlice.actions;
 
 export default driverSlice.reducer;
-

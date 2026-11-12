@@ -1,0 +1,69 @@
+version: '3.9'
+
+services:
+  # PostgreSQL database
+  database:
+    image: postgres:16.1-alpine3.18
+    container_name: taxii-database
+    restart: always
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-taxii_auth}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - taxii-network
+
+  # pgAdmin
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: taxii-pgadmin
+    restart: always
+    ports:
+      - "${PGADMIN_FORWARD_PORT:-8888}:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@zenmonk.tech}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-zenmonk}
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - taxii-network
+    depends_on:
+      - database
+
+  # Backend service
+  backend:
+    container_name: taxii-backend
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: on-failure
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    env_file:
+      - .env
+    environment:
+      - DB_HOST=database
+      - DB_PORT=5432
+      - DB_USERNAME=${DB_USERNAME:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-taxii_auth}
+      - PORT=${PORT:-8080}
+    volumes:
+      - .:/app
+      - /app/node_modules
+    networks:
+      - taxii-network
+    depends_on:
+      - database
+
+networks:
+  taxii-network:
+    driver: bridge
+
+volumes:
+  pg_data: {}
+  pgadmin_data: {}

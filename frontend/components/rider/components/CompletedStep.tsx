@@ -26,7 +26,7 @@ export const CompletedStep: React.FC = () => {
           Ride completed!
         </Typography>
         <Typography className={styles.subtitle}>
-          Thanks for riding with Rydo
+          Thanks for riding with Taxii
         </Typography>
       </Box>
 

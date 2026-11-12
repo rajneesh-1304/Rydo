@@ -25,6 +25,7 @@ export const DriverArrivingStep: React.FC<DriverArrivingStepProps> = ({
     currentRideOtp,
     pickupLocation,
     dropoffLocation,
+    verifyDriverOtp,
   } = useTaxii();
 
   const [showShareAlert, setShowShareAlert] = useState(false);
@@ -54,12 +55,11 @@ export const DriverArrivingStep: React.FC<DriverArrivingStepProps> = ({
             </Typography>
             <Box className={styles.liveGpsPulseBadge}>
               <Box className={styles.pulseDot} />
-              <span>Live GPS • Streaming every 5s</span>
+              <span>Live GPS • Road Route Active</span>
             </Box>
           </Box>
         </Box>
 
-        {/* OTP CARD - Displayed prominently for the passenger */}
         <Box className={styles.otpCard}>
           <Box className={styles.otpShareHeader}>
             <KeyIcon fontSize="small" />
@@ -71,7 +71,28 @@ export const DriverArrivingStep: React.FC<DriverArrivingStepProps> = ({
           </Typography>
         </Box>
 
-        {/* Driver Info Card */}
+        <Box sx={{ mt: 1, mb: 1.5 }}>
+          <Button
+            type="button"
+            variant="contained"
+            fullWidth
+            onClick={() => verifyDriverOtp(currentRideOtp)}
+            sx={{
+              py: 1.1,
+              borderRadius: "10px",
+              backgroundColor: "#22c55e",
+              color: "#fff",
+              fontWeight: 700,
+              fontSize: "13px",
+              textTransform: "none",
+              boxShadow: "0 2px 8px rgba(34, 197, 94, 0.25)",
+              "&:hover": { backgroundColor: "#16a34a" },
+            }}
+          >
+            Verify OTP & Start Trip ({currentRideOtp})
+          </Button>
+        </Box>
+
         <Box className={styles.driverCard}>
           <Box className={styles.driverHeader}>
             <Image

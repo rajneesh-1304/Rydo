@@ -27,6 +27,9 @@ export class VehicleRepository extends Repository<Vehicle> {
   }
 
   public async saveVehicleDetails(data: Partial<Vehicle>): Promise<Vehicle> {
+    if (!data.uuid) {
+      data.uuid = `v-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 8)}`;
+    }
     return this.save(data);
   }
 }

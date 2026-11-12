@@ -10,6 +10,11 @@ import styles from "../RiderExperience.module.scss";
 export const TripActiveStep: React.FC = () => {
   const { driverInfo, dropoffLocation, completeRideManually } = useTaxii();
 
+  const etaLabel =
+    driverInfo.etaMinutes > 0
+      ? `${driverInfo.etaMinutes} min • ${driverInfo.distanceKm} km remaining`
+      : "Arriving at destination";
+
   return (
     <>
       <Box>
@@ -30,11 +35,18 @@ export const TripActiveStep: React.FC = () => {
             <Typography component="span">OTP Verified • Ride In Progress</Typography>
           </Box>
           <Typography className={styles.tripActiveSubtitle}>
-            Captain {driverInfo.name} is driving. Estimated arrival in 9 mins.
+            Captain {driverInfo.name} is driving. {etaLabel}.
           </Typography>
-          <Box className={styles.liveGpsPulseBadge} sx={{ mt: 1.5, background: "rgba(16, 185, 129, 0.15)", color: "#065f46" }}>
+          <Box
+            className={styles.liveGpsPulseBadge}
+            sx={{
+              mt: 1.5,
+              background: "rgba(16, 185, 129, 0.15)",
+              color: "#065f46",
+            }}
+          >
             <Box className={styles.pulseDot} sx={{ backgroundColor: "#10b981" }} />
-            <span>Live Location Streaming • 5s Interval Active</span>
+            <span>Live Location Streaming • Road Route Active</span>
           </Box>
         </Box>
 
@@ -48,7 +60,9 @@ export const TripActiveStep: React.FC = () => {
               className={styles.driverAvatar}
             />
             <Box className={styles.driverMeta}>
-              <Typography className={styles.driverName}>{driverInfo.name}</Typography>
+              <Typography className={styles.driverName}>
+                {driverInfo.name}
+              </Typography>
               <Typography className={styles.vehiclePlate}>
                 {driverInfo.vehicleModel} • {driverInfo.vehiclePlate}
               </Typography>
@@ -62,7 +76,7 @@ export const TripActiveStep: React.FC = () => {
         className={styles.primaryBtn}
         onClick={completeRideManually}
       >
-        End Ride (Complete Demo)
+        End Ride
       </Button>
     </>
   );

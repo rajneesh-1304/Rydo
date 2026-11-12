@@ -52,8 +52,9 @@ export const ChatDriverModal: React.FC<ChatDriverModalProps> = ({
       minute: "2-digit",
     });
 
+    const msgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const newMsg = {
-      id: `msg-${Date.now()}`,
+      id: msgId,
       rideId,
       sender: riderProfile.name,
       senderRole: "rider" as const,
@@ -61,32 +62,18 @@ export const ChatDriverModal: React.FC<ChatDriverModalProps> = ({
       time: timeStr,
     };
 
-    // 1. Redux
     dispatch(addMessage(newMsg));
 
-    // 2. WebSocket
     socketService.sendMessage({
+      id: msgId,
       rideId,
-      senderId: "u-rajneesh-38",
+      senderId: riderProfile.uuid || "u-rajneesh-38",
       senderName: riderProfile.name,
       senderRole: "rider",
       text,
     });
 
     setChatInput("");
-
-    // Simulate driver reply after 2s for interactive feedback if alone in demo
-    setTimeout(() => {
-      const driverReply = {
-        id: `msg-reply-${Date.now()}`,
-        rideId,
-        sender: driverName,
-        senderRole: "driver" as const,
-        text: "Got it! Reaching your pickup pin right away.",
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      };
-      dispatch(addMessage(driverReply));
-    }, 2200);
   };
 
   return (

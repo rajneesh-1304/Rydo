@@ -17,15 +17,7 @@ export interface ChatState {
 
 const initialState: ChatState = {
   isOpen: false,
-  messages: [
-    {
-      id: "init-1",
-      sender: "Amit Kumar",
-      senderRole: "driver",
-      text: "Hi! I am arriving now. Please keep your 4-digit OTP ready!",
-      time: "10:42 AM",
-    },
-  ],
+  messages: [],
   unreadCount: 0,
 };
 
@@ -40,6 +32,9 @@ export const chatSlice = createSlice({
       }
     },
     addMessage: (state, action: PayloadAction<ChatMessage>) => {
+      if (state.messages.some((m) => m.id === action.payload.id)) {
+        return;
+      }
       state.messages.push(action.payload);
       if (!state.isOpen) {
         state.unreadCount += 1;
@@ -55,7 +50,7 @@ export const chatSlice = createSlice({
   },
 });
 
-export const { setChatOpen, addMessage, clearChat, markRead } = chatSlice.actions;
+export const { setChatOpen, addMessage, clearChat, markRead } =
+  chatSlice.actions;
 
 export default chatSlice.reducer;
-

@@ -1,7 +1,7 @@
-import { IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class RequestRideDto {
-  @IsUUID()
+  @IsString()
   @IsNotEmpty()
   rider_id: string;
 
@@ -31,3 +31,4 @@ export class RequestRideDto {
   @IsOptional()
   fare?: string;
 }
+

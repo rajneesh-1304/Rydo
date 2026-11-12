@@ -1,11 +1,12 @@
 import { io, Socket } from "socket.io-client";
-import { store } from "@/store/store";
 import {
   rideAcceptedFromSocket,
   tripStartedFromSocket,
   completeRideManually,
   cancelRide,
   setBookings,
+  setCurrentRideOtp,
+  setRideId,
 } from "@/store/slices/rideSlice";
 import {
   setHasIncomingRideRequest,
@@ -20,7 +21,23 @@ import {
   setNearbyDrivers,
 } from "@/store/slices/locationSlice";
 import { addMessage } from "@/store/slices/chatSlice";
-import { NearbyCab } from "@/components/dashboard/map/types";
+import { Coordinates, NearbyCab } from "@/components/dashboard/map/types";
+
+let appStore: any = null;
+
+export const setSocketStore = (s: any) => {
+  appStore = s;
+};
+
+const dispatchAction = (action: any) => {
+  if (appStore) {
+    appStore.dispatch(action);
+  }
+};
+
+const getStoreState = () => {
+  return appStore ? appStore.getState() : null;
+};
 
 class SocketService {
   private socket: Socket | null = null;
@@ -31,20 +48,15 @@ class SocketService {
   public init() {
     if (this.socket && this.isConnected) return this.socket;
 
-    try {
-      this.socket = io(this.backendUrl, {
-        transports: ["websocket", "polling"],
-        reconnection: true,
-        reconnectionAttempts: 10,
-        reconnectionDelay: 2000,
-        timeout: 5000,
-      });
+    this.socket = io(this.backendUrl, {
+      transports: ["websocket", "polling"],
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 2000,
+      timeout: 5000,
+    });
 
-      this.setupListeners();
-    } catch (err) {
-      console.warn("Socket initialization error:", err);
-    }
-
+    this.setupListeners();
     return this.socket;
   }
 
@@ -53,28 +65,33 @@ class SocketService {
 
     this.socket.on("connect", () => {
       this.isConnected = true;
-      console.log("Connected to Taxii WebSocket Gateway (Socket ID:", this.socket?.id, ")");
-      
-      // Auto register current active role
-      const state = store.getState();
-      const role = state.user.appMode;
-      const userId = role === "driver" ? "d-amit-124" : "u-rajneesh-38";
-      const name = role === "driver" ? state.user.driverProfile.name : state.user.riderProfile.name;
-      
+      const state = getStoreState();
+      if (!state) return;
+
+      const role = state.user?.appMode || "rider";
+      const userId =
+        role === "driver"
+          ? state.user?.driverProfile?.uuid || "d-amit-124"
+          : state.user?.riderProfile?.uuid || "u-rajneesh-38";
+      const name =
+        role === "driver"
+          ? state.user?.driverProfile?.name || "Amit Kumar"
+          : state.user?.riderProfile?.name || "Rajneesh Sharma";
+
       this.registerClient(userId, role, name);
 
-      // Fetch nearby drivers and ride history on connection
-      const pickupCoords = state.ride.pickupCoords;
+      const pickupCoords = state.ride?.pickupCoords || {
+        lat: 30.7333,
+        lng: 76.7794,
+      };
       this.getNearbyDrivers(pickupCoords.lat, pickupCoords.lng);
-      this.getRideHistory(userId);
+      this.getRideHistory(userId, role);
     });
 
     this.socket.on("disconnect", () => {
       this.isConnected = false;
-      console.log("Disconnected from Taxii WebSocket Gateway");
     });
 
-    // Nearby drivers list from database
     this.socket.on("nearby-drivers-list", (drivers: any[]) => {
       if (Array.isArray(drivers)) {
         const mapped: NearbyCab[] = drivers.map((d: any, idx: number) => ({
@@ -84,59 +101,70 @@ class SocketService {
           type: d.type || "Sedan",
           eta: d.eta || "3 min",
         }));
-        store.dispatch(setNearbyDrivers(mapped));
+        dispatchAction(setNearbyDrivers(mapped));
       }
     });
 
-    // Driver online status updates
-    this.socket.on("driver-status-changed", (data: any) => {
-      console.log("Driver status changed event:", data);
-    });
-
-    // Ride history list from database
     this.socket.on("ride-history", (rides: any[]) => {
       if (Array.isArray(rides) && rides.length > 0) {
-        store.dispatch(setBookings(rides));
+        dispatchAction(setBookings(rides));
       }
     });
 
-    // In-bound ride request (for drivers)
     this.socket.on("incoming-ride-request", (data: any) => {
-      console.log("Incoming ride request received:", data);
-      store.dispatch(
+      dispatchAction(
         setIncomingRideDetails({
-          fare: data.fare || 220,
-          distance: data.distance || "4.8 km",
+          fare: data.fare || 0,
+          distance: data.distance || "4.5 km",
           duration: data.duration || "12 min",
           passengerName: data.passengerName || "Passenger",
           passengerRating: data.passengerRating || 4.9,
-          passengerPhone: data.passengerPhone || "+91 98765 12340",
-          pickup: data.pickup || "Pickup Location",
-          dropoff: data.dropoff || "Dropoff Location",
-          pickupCoords: data.pickupCoords || { lat: 30.7414, lng: 76.7681 },
+          passengerPhone: data.passengerPhone || "",
+          pickup: data.pickup || "",
+          dropoff: data.dropoff || "",
+          pickupCoords: data.pickupCoords || { lat: 30.7333, lng: 76.7794 },
           dropoffCoords: data.dropoffCoords || { lat: 30.7055, lng: 76.8013 },
           rideId: data.rideId,
         })
       );
-      store.dispatch(setHasIncomingRideRequest(true));
+      dispatchAction(setHasIncomingRideRequest(true));
     });
 
-    // Ride accepted (for riders)
     this.socket.on("ride-accepted", (data: any) => {
-      console.log("Ride accepted received:", data);
-      store.dispatch(
-        rideAcceptedFromSocket({
-          driver: data.driver,
-          otp: data.otp,
-          rideId: data.rideId,
-        })
-      );
+      const state = getStoreState();
+      if (state?.user?.appMode !== "driver") {
+        dispatchAction(
+          rideAcceptedFromSocket({
+            driver: data.driver,
+            otp: data.otp,
+            rideId: data.rideId,
+          })
+        );
+      }
+      if (data?.driver?.lat && data?.driver?.lng) {
+        dispatchAction(
+          setDriverLiveLocation({
+            lat: Number(data.driver.lat),
+            lng: Number(data.driver.lng),
+            heading: 0,
+            speed: 35,
+          })
+        );
+      }
     });
 
-    // Live 5-second location stream update
+    this.socket.on("ride-created", (data: any) => {
+      if (data?.rideId) {
+        dispatchAction(setRideId(data.rideId));
+      }
+      if (data?.otp) {
+        dispatchAction(setCurrentRideOtp(data.otp));
+      }
+    });
+
     this.socket.on("location-updated", (data: any) => {
-      if (data && data.lat && data.lng) {
-        store.dispatch(
+      if (data?.lat && data?.lng) {
+        dispatchAction(
           setDriverLiveLocation({
             lat: data.lat,
             lng: data.lng,
@@ -148,69 +176,109 @@ class SocketService {
       }
     });
 
-    // Trip started (OTP verified)
-    this.socket.on("trip-started", (data: any) => {
-      console.log("Trip started received:", data);
-      store.dispatch(tripStartedFromSocket());
-      store.dispatch(tripStartedSuccess());
+    this.socket.on("trip-started", () => {
+      dispatchAction(tripStartedFromSocket());
+      dispatchAction(tripStartedSuccess());
     });
 
-    // Trip completed
-    this.socket.on("trip-completed", (data: any) => {
-      console.log("Trip completed received:", data);
-      store.dispatch(completeRideManually());
-      store.dispatch(finishDriverTrip());
+    this.socket.on("trip-completed", () => {
+      dispatchAction(completeRideManually());
+      dispatchAction(finishDriverTrip());
     });
 
-    // Ride cancelled
-    this.socket.on("ride-cancelled", (data: any) => {
-      console.log("Ride cancelled received:", data);
-      store.dispatch(cancelRide());
-      store.dispatch(resetDriverToIdle());
+    this.socket.on("ride-cancelled", () => {
+      dispatchAction(cancelRide());
+      dispatchAction(resetDriverToIdle());
     });
 
-    // Real-time in-ride chat message
     this.socket.on("receive-message", (data: any) => {
-      console.log("Chat message received:", data);
-      store.dispatch(
+      dispatchAction(
         addMessage({
           id: data.id || `msg-${Date.now()}`,
           sender: data.senderName || data.senderRole,
           senderRole: data.senderRole,
           text: data.text,
-          time: data.timestamp || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          time:
+            data.timestamp ||
+            new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
           rideId: data.rideId,
         })
       );
     });
 
-    // OTP verification error
     this.socket.on("otp-error", (data: any) => {
-      store.dispatch(setOtpError(data.message || "Invalid OTP code"));
+      dispatchAction(setOtpError(data.message || "Invalid OTP code"));
     });
   }
 
-  public registerClient(userId: string, role: "rider" | "driver", name?: string) {
+  public registerClient(
+    userId: string,
+    role: "rider" | "driver",
+    name?: string
+  ) {
     if (!this.socket) this.init();
     this.socket?.emit("register", { userId, role, name });
   }
 
-  public joinRide(rideId: string) {
+  public toggleDriverOnline(driverId: string, isOnline: boolean) {
     if (!this.socket) this.init();
-    this.socket?.emit("join-ride", { rideId });
+    this.socket?.emit("driver-toggle-online", { driverId, isOnline });
   }
 
-  public requestRide(payload: any) {
+  public getNearbyDrivers(lat: number, lng: number) {
+    if (!this.socket) this.init();
+    this.socket?.emit("get-nearby-drivers", { lat, lng });
+  }
+
+  public getRideHistory(userId: string, role: "rider" | "driver" = "rider") {
+    if (!this.socket) this.init();
+    this.socket?.emit(
+      "get-ride-history",
+      role === "driver" ? { driverId: userId } : { riderId: userId }
+    );
+  }
+
+  public requestRide(payload: {
+    rideId: string;
+    riderId: string;
+    riderName: string;
+    riderPhone: string;
+    pickupAddress: string;
+    pickupCoords: Coordinates;
+    dropoffAddress: string;
+    dropoffCoords: Coordinates;
+    cabType: "Bike" | "Auto" | "Mini" | "Sedan";
+    fare: number;
+    distance: string;
+  }) {
     if (!this.socket) this.init();
     this.socket?.emit("request-ride", payload);
   }
 
-  public acceptRide(payload: any) {
+  public fastMatch(rideId: string) {
+    if (!this.socket) this.init();
+    this.socket?.emit("fast-match", { rideId });
+  }
+
+  public acceptRide(payload: {
+    rideId: string;
+    driverId: string;
+    driverName: string;
+    driverRating: number;
+    vehicleModel: string;
+    vehiclePlate: string;
+    phone: string;
+    avatar: string;
+    etaMinutes: number;
+  }) {
     if (!this.socket) this.init();
     this.socket?.emit("accept-ride", payload);
   }
 
-  public sendLocation(location: {
+  public sendLocation(payload: {
     driverId: string;
     rideId?: string;
     lat: number;
@@ -219,10 +287,7 @@ class SocketService {
     speed?: number;
   }) {
     if (!this.socket) this.init();
-    this.socket?.emit("update-location", {
-      ...location,
-      timestamp: Date.now(),
-    });
+    this.socket?.emit("update-location", payload);
   }
 
   public verifyOtp(rideId: string, otp: string, driverId?: string) {
@@ -230,46 +295,31 @@ class SocketService {
     this.socket?.emit("verify-otp", { rideId, otp, driverId });
   }
 
-  public sendMessage(payload: {
-    rideId: string;
-    senderId: string;
-    senderName: string;
-    senderRole: "rider" | "driver";
-    text: string;
-  }) {
-    if (!this.socket) this.init();
-    this.socket?.emit("send-message", payload);
-  }
-
   public completeTrip(rideId: string, fare?: number, driverId?: string) {
     if (!this.socket) this.init();
     this.socket?.emit("complete-trip", { rideId, fare, driverId });
   }
 
-  public cancelRide(rideId: string, reason?: string, cancelledBy?: "rider" | "driver") {
+  public cancelRide(rideId: string, reason?: string, cancelledBy?: string) {
     if (!this.socket) this.init();
     this.socket?.emit("cancel-ride", { rideId, reason, cancelledBy });
   }
 
-  public toggleDriverOnline(driverId: string, isOnline: boolean) {
+  public sendMessage(payload: {
+    id?: string;
+    rideId: string;
+    text: string;
+    senderRole: "rider" | "driver";
+    senderName: string;
+    senderId?: string;
+  }) {
     if (!this.socket) this.init();
-    this.socket?.emit("driver-toggle-online", { driverId, isOnline });
+    this.socket?.emit("send-message", payload);
   }
 
-  public getNearbyDrivers(lat: number, lng: number, cabType?: string) {
-    if (!this.socket) this.init();
-    this.socket?.emit("get-nearby-drivers", { lat, lng, cabType, radiusKm: 15 });
-  }
-
-  public getRideHistory(riderId?: string) {
-    if (!this.socket) this.init();
-    this.socket?.emit("get-ride-history", { riderId: riderId || "u-rajneesh-38" });
-  }
-
-  public getSocket(): Socket | null {
+  public getSocket() {
     return this.socket;
   }
 }
 
 export const socketService = new SocketService();
-export default socketService;

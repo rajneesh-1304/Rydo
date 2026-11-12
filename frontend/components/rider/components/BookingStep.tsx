@@ -22,6 +22,7 @@ import {
   LocationSuggestion,
 } from "../../dashboard/map/services/geocodingService";
 import { useTaxii } from "@/context/TaxiiContext";
+import { useAppSelector } from "@/store/hooks";
 import styles from "../RiderExperience.module.scss";
 
 export const BookingStep: React.FC = () => {
@@ -47,8 +48,8 @@ export const BookingStep: React.FC = () => {
     startFindingDriver,
     swapLocations,
   } = useTaxii();
+  const rideError = useAppSelector((state) => state.ride.rideError);
 
-  // Autocomplete suggestions state
   const [pickupSuggestions, setPickupSuggestions] = useState<LocationSuggestion[]>([]);
   const [dropoffSuggestions, setDropoffSuggestions] = useState<LocationSuggestion[]>([]);
   const [isSearchingPickup, setIsSearchingPickup] = useState(false);
@@ -56,7 +57,6 @@ export const BookingStep: React.FC = () => {
 
   const locBoxRef = useRef<HTMLDivElement>(null);
 
-  // Dynamic fare calculations based on actual real distance
   const bikePrice = Math.max(40, Math.round(25 + distanceKm * 12));
   const autoPrice = Math.max(60, Math.round(35 + distanceKm * 15));
   const miniPrice = Math.max(90, Math.round(50 + distanceKm * 20));
@@ -66,11 +66,19 @@ export const BookingStep: React.FC = () => {
     const matching = nearbyDrivers.filter(
       (d) => d.type?.toLowerCase() === type.toLowerCase()
     );
+    if (matching.length > 0) {
+      return {
+        isOnline: true,
+        count: matching.length,
+        eta: matching[0].eta || "3 min",
+        closestDriver: matching[0],
+      };
+    }
     return {
-      isOnline: matching.length > 0,
-      count: matching.length,
-      eta: matching.length > 0 ? matching[0].eta : "Offline",
-      closestDriver: matching[0],
+      isOnline: false,
+      count: 0,
+      eta: "",
+      closestDriver: undefined,
     };
   };
 
@@ -508,6 +516,21 @@ export const BookingStep: React.FC = () => {
               >
                 <Typography sx={{ fontSize: "12px", color: "#b45309", fontWeight: 500 }}>
                   ⚠️ No <strong>{selectedCab}</strong> driver is currently online. Only online drivers with matching vehicles appear. Please select another vehicle type or wait for a driver to go online.
+                </Typography>
+              </Box>
+            )}
+            {rideError && (
+              <Box
+                sx={{
+                  mt: 1.5,
+                  p: 1.2,
+                  borderRadius: "10px",
+                  backgroundColor: "#fef2f2",
+                  border: "1px solid #fecaca",
+                }}
+              >
+                <Typography sx={{ fontSize: "12px", color: "#b91c1c", fontWeight: 500 }}>
+                  {rideError}
                 </Typography>
               </Box>
             )}

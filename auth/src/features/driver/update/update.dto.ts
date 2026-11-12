@@ -67,6 +67,14 @@ export class UpdateDriverDto {
   is_online?: boolean;
 
   @IsOptional()
+  @IsString()
+  current_latitude?: string;
+
+  @IsOptional()
+  @IsString()
+  current_longitude?: string;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => UpdateVehicleDto)
   vehicle?: UpdateVehicleDto;

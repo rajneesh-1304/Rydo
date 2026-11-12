@@ -15,4 +15,8 @@ export class DriverGetHandler {
     }
     return driver;
   }
+
+  public async getNearby(lat: number, lng: number, radiusKm = 15, cabType?: string) {
+    return await this.driverRepository.findNearbyDrivers(lat, lng, radiusKm, cabType);
+  }
 }

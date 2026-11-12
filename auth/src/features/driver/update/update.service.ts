@@ -59,6 +59,14 @@ export class DriverUpdateHandler {
       driver.is_online = data.is_online;
     }
 
+    if (data.current_latitude !== undefined) {
+      driver.current_latitude = data.current_latitude;
+    }
+
+    if (data.current_longitude !== undefined) {
+      driver.current_longitude = data.current_longitude;
+    }
+
     if (vehicleDto) {
       if (driver.vehicle) {
         Object.assign(driver.vehicle, vehicleDto);

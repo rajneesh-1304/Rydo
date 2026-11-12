@@ -75,8 +75,8 @@ export class DataSeedService implements OnApplicationBootstrap {
         },
         rating: 4.85,
         total_rides: 124,
-        current_latitude: '30.7333000',
-        current_longitude: '76.7794000',
+        current_latitude: '30.7425000',
+        current_longitude: '76.7675000',
       },
       {
         uuid: 'd-harpreet-88',

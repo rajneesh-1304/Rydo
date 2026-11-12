@@ -21,10 +21,13 @@ import {
   SedanIcon,
 } from "../common/VehicleIcons";
 import { useTaxii, BookingItem } from "@/context/TaxiiContext";
+import { useAppDispatch } from "@/store/hooks";
+import { logoutUserThunk } from "@/store/slices/userSlice";
 import styles from "./ProfileView.module.scss";
 
 export const ProfileView: React.FC = () => {
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const {
     appMode,
     riderProfile,
@@ -35,7 +38,6 @@ export const ProfileView: React.FC = () => {
     setDropoffLocation,
     setRiderStep,
     setRidesSearched,
-    setIsLoggedIn,
   } = useTaxii();
 
   const isDriver = appMode === "driver";
@@ -71,9 +73,9 @@ export const ProfileView: React.FC = () => {
     router.push("/dashboard");
   };
 
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    router.push("/");
+  const handleLogout = async () => {
+    await dispatch(logoutUserThunk());
+    router.push("/login");
   };
 
   return (
@@ -105,7 +107,10 @@ export const ProfileView: React.FC = () => {
 
                 <div className={styles.statsRow}>
                   <div className={styles.statItem}>
-                    <div className={styles.statVal}>{driverProfile.totalRides}</div>
+                    <div className={styles.statVal}>
+                      {driverProfile.totalRides ||
+                        bookings.filter((b) => b.status === "Completed").length}
+                    </div>
                     <div className={styles.statLbl}>Trips Completed</div>
                   </div>
                   <div className={styles.statDivider} />
@@ -116,7 +121,11 @@ export const ProfileView: React.FC = () => {
                   <div className={styles.statDivider} />
                   <div className={styles.statItem}>
                     <div className={`${styles.statVal} ${styles.statValGreen}`}>
-                      ₹{driverProfile.totalEarnings}
+                      ₹
+                      {driverProfile.totalEarnings ||
+                        bookings
+                          .filter((b) => b.status === "Completed")
+                          .reduce((sum, b) => sum + (b.price || 0), 0)}
                     </div>
                     <div className={styles.statLbl}>Total Earned</div>
                   </div>
@@ -137,7 +146,7 @@ export const ProfileView: React.FC = () => {
 
                   <div className={styles.infoItem}>
                     <AccountBalanceIcon fontSize="small" sx={{ color: "#10b981" }} />
-                    <span>Payout: HDFC Bank **** 4812 (Verified)</span>
+                    <span>Direct UPI Settlement (Verified)</span>
                   </div>
 
                   <div className={styles.infoItem}>
@@ -177,48 +186,59 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className={styles.bookingsList}>
-                {filteredBookings.map((b) => (
-                  <div key={b.id} className={styles.bookingCard}>
-                    <div className={styles.bookingTop}>
-                      <div className={styles.cabBadge}>
-                        {getCabIcon(b.cabType)}
-                        <div>
-                          <div className={styles.cabTypeTitle}>
-                            {b.cabType} Trip Completed
-                          </div>
-                          <div className={styles.cabPlate}>
-                            Passenger: Rajneesh K. • Vehicle: {b.vehicleModel}
+                {filteredBookings.length === 0 ? (
+                  <div className={styles.emptyStateMsg}>
+                    No driver trips recorded yet.
+                  </div>
+                ) : (
+                  filteredBookings.map((b) => (
+                    <div key={b.id} className={styles.bookingCard}>
+                      <div className={styles.bookingTop}>
+                        <div className={styles.cabBadge}>
+                          {getCabIcon(b.cabType)}
+                          <div>
+                            <div className={styles.cabTypeTitle}>
+                              {b.cabType} Trip • {b.status}
+                            </div>
+                            <div className={styles.cabPlate}>
+                              {b.passengerName
+                                ? `Passenger: ${b.passengerName}`
+                                : `Ride #${b.id}`}{" "}
+                              {b.vehicleModel ? `• ${b.vehicleModel}` : ""}
+                            </div>
                           </div>
                         </div>
+                        <div className={styles.bookingFare}>+ ₹{b.price}</div>
                       </div>
-                      <div className={styles.bookingFare}>+ ₹{b.price}</div>
-                    </div>
 
-                    <div className={styles.routeTimeline}>
-                      <div className={styles.routeItem}>
-                        <div className={styles.dotGreen} />
-                        <strong>Pickup:</strong>
-                        <span>{b.pickup}</span>
+                      <div className={styles.routeTimeline}>
+                        <div className={styles.routeItem}>
+                          <div className={styles.dotGreen} />
+                          <strong>Pickup:</strong>
+                          <span>{b.pickup}</span>
+                        </div>
+                        <div className={styles.routeItem}>
+                          <div className={styles.dotRed} />
+                          <strong>Drop:</strong>
+                          <span>{b.dropoff}</span>
+                        </div>
                       </div>
-                      <div className={styles.routeItem}>
-                        <div className={styles.dotRed} />
-                        <strong>Drop:</strong>
-                        <span>{b.dropoff}</span>
-                      </div>
-                    </div>
 
-                    <div className={styles.bookingBottom}>
-                      <div className={styles.bookingBottomMeta}>
-                        <span className={styles.statusChip}>✓ Completed</span>
-                        <span>{b.date} • {b.time}</span>
-                        <span>• Paid via UPI</span>
+                      <div className={styles.bookingBottom}>
+                        <div className={styles.bookingBottomMeta}>
+                          <span className={styles.statusChip}>{b.status}</span>
+                          <span>
+                            {b.date} • {b.time}
+                          </span>
+                          <span>• {b.paymentMethod}</span>
+                        </div>
+                        <span className={styles.payoutCreditBadge}>
+                          ✓ Settled via {b.paymentMethod}
+                        </span>
                       </div>
-                      <span className={styles.payoutCreditBadge}>
-                        ✓ Credited to HDFC Bank
-                      </span>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </Box>
           </>
@@ -278,12 +298,16 @@ export const ProfileView: React.FC = () => {
 
                   <div className={styles.infoItem}>
                     <HomeIcon fontSize="small" sx={{ color: "#10b981" }} />
-                    <span>Home: {riderProfile.savedPlaces[0].address}</span>
+                    <span>
+                      Home: {riderProfile.savedPlaces?.[0]?.address || "Not set"}
+                    </span>
                   </div>
 
                   <div className={styles.infoItem}>
                     <WorkIcon fontSize="small" sx={{ color: "#3b82f6" }} />
-                    <span>Work: {riderProfile.savedPlaces[1].address}</span>
+                    <span>
+                      Work: {riderProfile.savedPlaces?.[1]?.address || "Not set"}
+                    </span>
                   </div>
 
                   <div className={styles.infoItem}>

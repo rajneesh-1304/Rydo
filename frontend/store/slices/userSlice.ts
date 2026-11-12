@@ -1,4 +1,4 @@
-import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 
 export interface VehicleDetails {
   model: string;
@@ -9,10 +9,11 @@ export interface VehicleDetails {
   insurance_number: string;
   insurance_expiration_date: string;
   car_image?: string;
+  cab_type?: string;
 }
 
 export interface RiderProfile {
-  uuid?: string;
+  uuid: string;
   name: string;
   first_name?: string;
   last_name?: string;
@@ -31,7 +32,7 @@ export interface RiderProfile {
 }
 
 export interface DriverProfile {
-  uuid?: string;
+  uuid: string;
   name: string;
   first_name?: string;
   last_name?: string;
@@ -56,14 +57,129 @@ export interface DriverProfile {
 export interface UserState {
   appMode: "rider" | "driver";
   isLoggedIn: boolean;
+  isLoadingUser: boolean;
+  authError: string | null;
   riderProfile: RiderProfile;
   driverProfile: DriverProfile;
 }
 
+const BACKEND_URL =
+  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5001";
+
+export const loginUserThunk = createAsyncThunk(
+  "user/login",
+  async (
+    payload: {
+      email: string;
+      first_name?: string;
+      last_name?: string;
+      phone?: string;
+      gender?: string;
+      dob?: string;
+      image?: string;
+      firebase_uid?: string;
+      role?: "rider" | "driver";
+      vehicle?: any;
+    },
+    { rejectWithValue }
+  ) => {
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.message || "Login failed");
+      }
+
+      return await res.json();
+    } catch (err: any) {
+      return rejectWithValue(err.message || "Authentication error");
+    }
+  }
+);
+
+export const fetchCurrentUserThunk = createAsyncThunk(
+  "user/fetchCurrent",
+  async (_, { rejectWithValue }) => {
+    try {
+      const res = await fetch("/api/auth/me");
+      if (!res.ok) {
+        throw new Error("No active session");
+      }
+      const json = await res.json();
+      return json.user;
+    } catch (err: any) {
+      return rejectWithValue(err.message || "Session expired");
+    }
+  }
+);
+
+export const logoutUserThunk = createAsyncThunk(
+  "user/logout",
+  async (_, { rejectWithValue }) => {
+    try {
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) throw new Error("Logout failed");
+      return true;
+    } catch (err: any) {
+      return rejectWithValue(err.message || "Logout error");
+    }
+  }
+);
+
+export const updateRiderProfileThunk = createAsyncThunk(
+  "user/updateRiderProfile",
+  async (
+    payload: { uuid: string; data: Partial<RiderProfile> },
+    { rejectWithValue }
+  ) => {
+    try {
+      const res = await fetch(`${BACKEND_URL}/users/${payload.uuid}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload.data),
+      });
+      if (!res.ok) throw new Error("Failed to update rider profile");
+      const json = await res.json();
+      return json.data;
+    } catch (err: any) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updateDriverProfileThunk = createAsyncThunk(
+  "user/updateDriverProfile",
+  async (
+    payload: { uuid: string; data: Partial<DriverProfile> },
+    { rejectWithValue }
+  ) => {
+    try {
+      const res = await fetch(`${BACKEND_URL}/drivers/${payload.uuid}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload.data),
+      });
+      if (!res.ok) throw new Error("Failed to update driver profile");
+      const json = await res.json();
+      return json.data;
+    } catch (err: any) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
 const initialState: UserState = {
   appMode: "rider",
-  isLoggedIn: true,
+  isLoggedIn: false,
+  isLoadingUser: false,
+  authError: null,
   riderProfile: {
+    uuid: "u-rajneesh-38",
     name: "Rajneesh Kumar",
     first_name: "Rajneesh",
     last_name: "Kumar",
@@ -72,16 +188,14 @@ const initialState: UserState = {
     phone: "+91 98765 12340",
     email: "rajneesh@taxii.in",
     rating: 4.9,
-    totalRides: 38,
+    totalRides: 0,
     completionRate: 100,
     avatar: "/amit-driver.jpg",
-    walletBalance: 450,
-    savedPlaces: [
-      { label: "Home", address: "Sector 22, Chandigarh" },
-      { label: "Work", address: "Rajiv Gandhi IT Park, Chandigarh" },
-    ],
+    walletBalance: 0,
+    savedPlaces: [],
   },
   driverProfile: {
+    uuid: "d-amit-124",
     name: "Amit Kumar",
     first_name: "Amit",
     last_name: "Kumar",
@@ -89,15 +203,15 @@ const initialState: UserState = {
     role: "Driver",
     phone: "+91 98123 45678",
     email: "amit.kumar@taxii.in",
-    rating: 4.8,
-    totalRides: 124,
+    rating: 4.85,
+    totalRides: 0,
     completionRate: 98,
     acceptanceRate: 96,
     avatar: "/amit-driver.jpg",
     vehicleDetails: "Maruti Suzuki Swift (White)",
     vehiclePlate: "PB 01 AB 1234",
     licenseNumber: "DL-0420190012345",
-    totalEarnings: 34850,
+    totalEarnings: 0,
     vehicle: {
       model: "Maruti Suzuki Swift",
       plate_number: "PB 01 AB 1234",
@@ -107,6 +221,7 @@ const initialState: UserState = {
       insurance_number: "INS-9921827",
       insurance_expiration_date: "2027-05-15",
       car_image: "/car.png",
+      cab_type: "Sedan",
     },
   },
 };
@@ -121,7 +236,10 @@ export const userSlice = createSlice({
     setIsLoggedIn: (state, action: PayloadAction<boolean>) => {
       state.isLoggedIn = action.payload;
     },
-    updateRiderProfile: (state, action: PayloadAction<Partial<RiderProfile>>) => {
+    updateRiderProfile: (
+      state,
+      action: PayloadAction<Partial<RiderProfile>>
+    ) => {
       const updatedName =
         action.payload.first_name && action.payload.last_name
           ? `${action.payload.first_name} ${action.payload.last_name}`
@@ -132,7 +250,10 @@ export const userSlice = createSlice({
         name: updatedName,
       };
     },
-    updateDriverProfile: (state, action: PayloadAction<Partial<DriverProfile>>) => {
+    updateDriverProfile: (
+      state,
+      action: PayloadAction<Partial<DriverProfile>>
+    ) => {
       const updatedName =
         action.payload.first_name && action.payload.last_name
           ? `${action.payload.first_name} ${action.payload.last_name}`
@@ -157,6 +278,79 @@ export const userSlice = createSlice({
       };
     },
   },
+  extraReducers: (builder) => {
+    builder
+      .addCase(loginUserThunk.pending, (state) => {
+        state.isLoadingUser = true;
+        state.authError = null;
+      })
+      .addCase(loginUserThunk.fulfilled, (state, action) => {
+        state.isLoadingUser = false;
+        state.isLoggedIn = true;
+        const user = action.payload.user;
+        if (user.role === "driver") {
+          state.appMode = "driver";
+          state.driverProfile = {
+            ...state.driverProfile,
+            uuid: user.uuid || state.driverProfile.uuid,
+            name: user.name || state.driverProfile.name,
+            email: user.email || state.driverProfile.email,
+            phone: user.phone || state.driverProfile.phone,
+            avatar: user.avatar || state.driverProfile.avatar,
+            vehicle: user.backendData?.vehicle || state.driverProfile.vehicle,
+          };
+        } else {
+          state.appMode = "rider";
+          state.riderProfile = {
+            ...state.riderProfile,
+            uuid: user.uuid || state.riderProfile.uuid,
+            name: user.name || state.riderProfile.name,
+            email: user.email || state.riderProfile.email,
+            phone: user.phone || state.riderProfile.phone,
+            avatar: user.avatar || state.riderProfile.avatar,
+          };
+        }
+      })
+      .addCase(loginUserThunk.rejected, (state, action) => {
+        state.isLoadingUser = false;
+        state.authError = (action.payload as string) || "Login failed";
+      })
+      .addCase(fetchCurrentUserThunk.fulfilled, (state, action) => {
+        const user = action.payload;
+        state.isLoggedIn = true;
+        if (user.role === "driver") {
+          state.appMode = "driver";
+          state.driverProfile = {
+            ...state.driverProfile,
+            uuid: user.uuid,
+            name: user.name,
+            email: user.email,
+            phone: user.phone,
+            avatar: user.avatar,
+            rating: user.rating,
+            totalRides: user.totalRides,
+            vehicle: user.vehicle || state.driverProfile.vehicle,
+          };
+        } else {
+          state.appMode = "rider";
+          state.riderProfile = {
+            ...state.riderProfile,
+            uuid: user.uuid,
+            name: user.name,
+            email: user.email,
+            phone: user.phone,
+            avatar: user.avatar,
+            rating: user.rating,
+          };
+        }
+      })
+      .addCase(fetchCurrentUserThunk.rejected, (state) => {
+        state.isLoadingUser = false;
+      })
+      .addCase(logoutUserThunk.fulfilled, (state) => {
+        state.isLoggedIn = false;
+      });
+  },
 });
 
 export const {
@@ -167,4 +361,3 @@ export const {
 } = userSlice.actions;
 
 export default userSlice.reducer;
-
